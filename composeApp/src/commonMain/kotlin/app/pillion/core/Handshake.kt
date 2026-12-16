@@ -14,6 +14,7 @@ import app.pillion.protocol.ServiceType
 class Handshake(
     private val channel: ByteChannel,
     private val reader: FrameReader,
+    private val onSkippedFrame: (NaviFrameView) -> Unit = {},
 ) {
     /** @return the dash image size resolved from the CCU part number (see [NaviLiteDisplay]). */
     fun perform(): DashSize {
@@ -33,7 +34,12 @@ class Handshake(
 
     private fun awaitService(serviceType: Int): NaviFrameView {
         var f = reader.next()
-        while (f.serviceType != serviceType) f = reader.next()
+        while (f.serviceType != serviceType) {
+            Logger.d("dash-in(handshake): ${formatInboundFrame(f)}")
+            runCatching { onSkippedFrame(f) }
+                .onFailure { Logger.e("dash-in(handshake): observer failed for svc=${f.serviceType}", it) }
+            f = reader.next()
+        }
         return f
     }
 

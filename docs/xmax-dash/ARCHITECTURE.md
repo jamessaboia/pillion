@@ -38,14 +38,14 @@ Consult these exact paths instead of re-scanning the repo.
 ### 2. Inbound Events & Handlebar Buttons Pipeline (XMAX TFT -> App)
 1. **Raw Read & Frame Parsing:**
    - Socket read: `RfcommByteChannel.read(buffer)` (`androidApp/src/main/kotlin/app/pillion/android/RfcommByteChannel.kt`)
-   - Resync & framing: `FrameReader.next()` (`composeApp/src/commonMain/kotlin/app/pillion/core/FrameReader.kt`) -> emits `NaviFrameView(serviceType, payload)`.
-   - *Parser note:* `FrameReader` currently ignores `version` (byte 4), `frameType` (byte 5), `payloadDataType` (byte 11), and incoming CRC (bytes 12..15).
-2. **Current Dispatch & Drop Points (Target Seam for Spec 01):**
-   - **Handshake drop:** `Handshake.awaitService()` (`composeApp/src/commonMain/kotlin/app/pillion/core/Handshake.kt`) silently skips any frame whose `serviceType` differs from the awaited handshake ID.
-   - **Streaming drop:** `MirrorEngine.streamLoop()` (`composeApp/src/commonMain/kotlin/app/pillion/core/MirrorEngine.kt`) spawns a `receiver` coroutine pushing `reader.next()` into `incomingFrames: Channel<NaviFrameView>`. Its only consumer is `awaitImageAck()`, which handles `ServiceType.IMAGE_ACK` (`80`) and **silently drops all other `serviceType` frames without logging**.
-   - **Drain caveat:** `incomingFrames` is only drained inside `awaitImageAck()` after a frame is sent; if `screen.latestFrame()` returns `null`, inbound packets sit unread in the buffered channel until the next frame is sent.
-   - **Missing protocol constants:** `docs/PROTOCOL.md` documents dash->phone commands (`48`–`56`, including `51` `APP_MAP_ZOOM_IN_REQUEST`, `52` `APP_MAP_ZOOM_OUT_REQUEST`, `55`/`56` start/stop content update, plus `65` vehicle speed, `69` sysinfo, `70` dialog select), none of which are defined in `ServiceType.kt` yet.
-   - **No upward event propagation:** only `MirrorEngine.state: StateFlow<MirrorState>` propagates to `CaptureService` -> `AndroidMirrorController` -> `App.kt`.
+   - Resync & framing: `FrameReader.next()` (`composeApp/src/commonMain/kotlin/app/pillion/core/FrameReader.kt`) -> emits `NaviFrameView(serviceType, payload, frameType, payloadDataType)` using `NaviLiteCodec.frameTypeAt` / `serviceTypeAt` / `payloadDataTypeAt` / `payloadAt`.
+   - *Parser note:* `FrameReader` currently ignores `version` (byte 4) and incoming CRC (bytes 12..15).
+2. **Inbound Dispatch & Diagnostic Logging (Implemented in SPEC-01):**
+   - **Protocol constants:** `ServiceType.kt` defines dash->phone IDs (`48`–`56`, `65`, `69`, `70`) plus `ServiceType.nameOf(serviceType)`.
+   - **Formatter:** `formatInboundFrame(frame, maxPayloadBytes = 64)` (`FrameReader.kt`) formats single-line `svc=<id>(<name>) ft=<ft> pdt=<pdt> len=<n> hex=<...>` entries.
+   - **Handshake logging:** `Handshake.awaitService()` (`composeApp/src/commonMain/kotlin/app/pillion/core/Handshake.kt`) logs skipped frames with `Logger.d("dash-in(handshake): ...")` and invokes optional `onSkippedFrame` safely via `runCatching`.
+   - **Streaming dispatch:** `MirrorEngine.streamLoop()` (`composeApp/src/commonMain/kotlin/app/pillion/core/MirrorEngine.kt`) routes `ServiceType.IMAGE_ACK` (`80`) to `incomingFrames` inside the `receiver` coroutine; every other `serviceType` is logged immediately via `Logger.d("dash-in: ...")` and forwarded to optional `MirrorEngine(onInboundFrame = ...)` inside `runCatching` (works even while `screen.latestFrame()` returns `null`).
+   - **Upward propagation:** `MirrorEngine.onInboundFrame` is ready as the clean seam for the future Handlebar Input Controller; only `MirrorEngine.state: StateFlow<MirrorState>` is currently wired up to `CaptureService` -> `AndroidMirrorController` -> `App.kt`.
 3. **SDL Reference Only (Not XMAX):**
    - `androidApp/src/main/kotlin/app/pillion/android/sdl/SdlService.kt` and `BikeInputBridge.kt` handle handlebar inputs for Motorize/USB bikes (Tracer), not NaviLite/XMAX.
 

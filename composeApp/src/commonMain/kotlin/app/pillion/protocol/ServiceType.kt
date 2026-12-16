@@ -29,4 +29,50 @@ internal object ServiceType {
     const val ZOOM = 14
     const val ROAD = 3
     const val SPEED_LIMIT = 17
+    // dash -> phone commands & telemetry (docs/PROTOCOL.md)
+    const val APP_START_ROUTE_REQUEST = 48
+    const val APP_STOP_ROUTE_REQUEST = 49
+    const val APP_SKIP_NEXT_WAYPOINT_REQUEST = 50
+    const val APP_MAP_ZOOM_IN_REQUEST = 51
+    const val APP_MAP_ZOOM_OUT_REQUEST = 52
+    const val APP_GO_HOME_REQUEST = 53
+    const val APP_GO_OFFICE_REQUEST = 54
+    const val APP_START_CONTENT_UPDATE_REQUEST = 55
+    const val APP_STOP_CONTENT_UPDATE_REQUEST = 56
+    const val MCU_VEHICLE_SPEED_UPDATE = 65
+    const val MCU_SYSINFO_UPDATE = 69
+    const val MCU_DIALOG_USER_SELECT_UPDATE = 70
+
+    fun nameOf(serviceType: Int): String = when (serviceType) {
+        IMAGE -> "IMAGE"
+        NAV_STATUS -> "NAV_STATUS"
+        ROAD -> "ROAD"
+        HOME -> "HOME"
+        OFFICE -> "OFFICE"
+        APP_SETTING -> "APP_SETTING"
+        GPS -> "GPS"
+        ZOOM -> "ZOOM"
+        SPEED_LIMIT -> "SPEED_LIMIT"
+        DAY_NIGHT -> "DAY_NIGHT"
+        AUTH_REQUEST -> "AUTH_REQUEST"
+        APP_START_ROUTE_REQUEST -> "APP_START_ROUTE_REQUEST"
+        APP_STOP_ROUTE_REQUEST -> "APP_STOP_ROUTE_REQUEST"
+        APP_SKIP_NEXT_WAYPOINT_REQUEST -> "APP_SKIP_NEXT_WAYPOINT_REQUEST"
+        APP_MAP_ZOOM_IN_REQUEST -> "APP_MAP_ZOOM_IN_REQUEST"
+        APP_MAP_ZOOM_OUT_REQUEST -> "APP_MAP_ZOOM_OUT_REQUEST"
+        APP_GO_HOME_REQUEST -> "APP_GO_HOME_REQUEST"
+        APP_GO_OFFICE_REQUEST -> "APP_GO_OFFICE_REQUEST"
+        APP_START_CONTENT_UPDATE_REQUEST -> "APP_START_CONTENT_UPDATE_REQUEST"
+        APP_STOP_CONTENT_UPDATE_REQUEST -> "APP_STOP_CONTENT_UPDATE_REQUEST"
+        MCU_VEHICLE_SPEED_UPDATE -> "MCU_VEHICLE_SPEED_UPDATE"
+        ESN_UPDATE -> "ESN_UPDATE"
+        MCU_SYSINFO_UPDATE -> "MCU_SYSINFO_UPDATE"
+        MCU_DIALOG_USER_SELECT_UPDATE -> "MCU_DIALOG_USER_SELECT_UPDATE"
+        IMAGE_ACK -> "IMAGE_ACK"
+        ESN_ACK -> "ESN_ACK"
+        AUTH_ACK -> "AUTH_ACK"
+        SEC_DATA -> "SEC_DATA"
+        SEC_DATA_ACK -> "SEC_DATA_ACK"
+        else -> "UNKNOWN"
+    }
 }

@@ -31,6 +31,7 @@ class MirrorEngine(
     private val imageType: Int = 3, // NAVIGATION_EXPANDED
     // VD can start before the bike is powered on; MediaProjection keeps fail-fast semantics.
     private val retryInitialConnection: Boolean = false,
+    private val onInboundFrame: (NaviFrameView) -> Unit = {},
 ) {
     private val _state = MutableStateFlow<MirrorState>(MirrorState.Idle)
     val state: StateFlow<MirrorState> = _state.asStateFlow()
@@ -129,7 +130,7 @@ class MirrorEngine(
             }
         }
         try {
-            Handshake(channel, reader).perform()
+            Handshake(channel, reader, onSkippedFrame = onInboundFrame).perform()
         } finally {
             watchdog.cancel()
         }
@@ -148,7 +149,16 @@ class MirrorEngine(
         val incomingFrames = Channel<NaviFrameView>(Channel.BUFFERED)
         val receiver = launch(ioDispatcher) {
             try {
-                while (running && isActive) incomingFrames.send(reader.next())
+                while (running && isActive) {
+                    val frame = reader.next()
+                    if (frame.serviceType == ServiceType.IMAGE_ACK) {
+                        incomingFrames.send(frame)
+                    } else {
+                        Logger.d("dash-in: ${formatInboundFrame(frame)}")
+                        runCatching { onInboundFrame(frame) }
+                            .onFailure { Logger.e("dash-in: observer failed for svc=${frame.serviceType}", it) }
+                    }
+                }
             } catch (t: Throwable) {
                 if (running) incomingFrames.close(t)
             } finally {
