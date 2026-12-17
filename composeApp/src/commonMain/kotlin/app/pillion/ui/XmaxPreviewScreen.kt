@@ -51,8 +51,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDashState
+import app.pillion.core.xmax.XmaxManeuverIcon
+import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
+import app.pillion.core.xmax.formatXmaxRoadBarText
 import app.pillion.protocol.ServiceType
 import kotlinx.coroutines.delay
 
@@ -72,12 +75,13 @@ internal fun XmaxPreviewScreen(
     onOpenMediaAccessSettings: (() -> Unit)?,
     realBattery: XmaxPhoneBattery?,
     realNowPlaying: XmaxNowPlaying?,
+    realNavigation: XmaxNavGuidance?,
     renderPreview: (XmaxDashState) -> XmaxPreviewFrame,
     onBack: () -> Unit,
 ) {
     val rawState by controller.state.collectAsState()
     var tick by remember { mutableLongStateOf(0L) }
-    var showSafeZoneOverlay by remember { mutableStateOf(false) }
+    var showSafeZoneOverlay by remember { mutableStateOf(true) }
 
     LaunchedEffect(rawState.activeFeedback != null) {
         while (rawState.activeFeedback != null) {
@@ -163,21 +167,23 @@ internal fun XmaxPreviewScreen(
                         Text("▲", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text("▼", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
-                    // Simulates the Yamaha native bottom "Estrada" (CUR_ROAD_NAME_UPDATE svc=3) bar (~46 / 234 height).
+                    // Simulates the Yamaha native bottom bar (CUR_ROAD_NAME_UPDATE svc=3, ~46 / 234 height).
+                    val roadBarPreview = formatXmaxRoadBarText(snapshot)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .fillMaxHeight(46f / 234f)
-                            .background(Color(0xCC000000))
+                            .background(Color(0xE6000000))
                             .border(1.dp, Color(0xAAF59E0B)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "Estrada (Yamaha native bar · 46 px)",
-                            color = Color(0xFFFDE68A),
+                            roadBarPreview,
+                            color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -192,7 +198,7 @@ internal fun XmaxPreviewScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                "Show Yamaha ▲/▼ & 'Estrada' overlay guides",
+                "Show Yamaha ▲/▼ & svc=3 native bottom bar",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -217,13 +223,13 @@ internal fun XmaxPreviewScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Spotify Media Access",
+                            "Notification Access (Spotify + Maps TBT)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            if (mediaAccessGranted) "Granted — live Now Playing & Play/Pause active"
-                            else "Required for live Spotify track info & screen-off Play/Pause",
+                            if (mediaAccessGranted) "Granted — Spotify controls & Maps TBT active"
+                            else "Required for screen-off Spotify controls & Maps TBT",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -259,7 +265,7 @@ internal fun XmaxPreviewScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "Tap ▲ twice quickly (≤650 ms) or Select (49) to trigger real action & Hero confirmation.",
+                    "Rock ▲ then ▼ quickly (≤450 ms) or press Select (49) to confirm. Rapid ▲▲▲/▼▼▼ scrolls cleanly without false triggers.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -360,6 +366,53 @@ internal fun XmaxPreviewScreen(
                             )
                         },
                         label = { Text("Paused") },
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Google Maps Turn-by-Turn Hero & svc=3 bar",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = snapshot.navGuidance == null,
+                        onClick = { controller.updateNavigation(null) },
+                        label = { Text("Nav Off") },
+                    )
+                    FilterChip(
+                        selected = snapshot.navGuidance?.maneuver == XmaxManeuverIcon.TURN_RIGHT,
+                        onClick = {
+                            controller.updateNavigation(
+                                realNavigation ?: XmaxNavGuidance(
+                                    distance = "350 m",
+                                    instruction = "Vire à direita na Av. Paulista",
+                                    roadName = "Av. Paulista",
+                                    eta = "12 min · 15:10",
+                                    maneuver = XmaxManeuverIcon.TURN_RIGHT,
+                                ),
+                            )
+                        },
+                        label = { Text("Right 350m") },
+                    )
+                    FilterChip(
+                        selected = snapshot.navGuidance?.maneuver == XmaxManeuverIcon.ROUNDABOUT,
+                        onClick = {
+                            controller.updateNavigation(
+                                XmaxNavGuidance(
+                                    distance = "120 m",
+                                    instruction = "Rotatória · 2ª saída",
+                                    roadName = "Rod. dos Bandeirantes",
+                                    eta = "18 min · 15:25",
+                                    maneuver = XmaxManeuverIcon.ROUNDABOUT,
+                                ),
+                            )
+                        },
+                        label = { Text("Rotatória") },
                     )
                 }
 

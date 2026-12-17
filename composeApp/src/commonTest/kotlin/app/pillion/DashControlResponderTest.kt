@@ -26,6 +26,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 
 private val ZOOM_EXPECTED_TAIL = byteArrayOf(
     0x19, 0x06, 0x00, 0x30, 0x2e, 0x32, 0x20, 0x6d, 0x69,
@@ -375,6 +376,84 @@ class DashControlResponderTest {
             assertEquals(12, NaviLiteCodec.payloadAt(runtimeControl[5], 0)[0].toInt() and 0xff)
             assertFalse(channel.concurrentWriteDetected, "concurrent ByteChannel.write() detected")
             assertFalse(engine.state.value is MirrorState.Error)
+        } finally {
+            engine.stop()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun road_name_payload_sanitizes_emojis_controls_and_truncates_utf8_safely_within_64_bytes() {
+        assertEquals(0, DashControlResponder.roadNamePayload("").size)
+        assertEquals(0, DashControlResponder.roadNamePayload("   \n\t ").size)
+
+        val cleaned = DashControlResponder.roadNamePayload("🎵  350 m\n· Av. São João  ").decodeToString()
+        assertEquals("350 m · Av. São João", cleaned)
+
+        // Multi-byte Portuguese string longer than 64 UTF-8 bytes must truncate cleanly on char boundary.
+        val longPt = "Av. São Sebastião da Conceição das Flores — Saída 42 em direção à Rodovia Presidente Dutra"
+        val encoded = DashControlResponder.roadNamePayload(longPt)
+        assertTrue(encoded.size <= DashControlResponder.MAX_ROAD_NAME_BYTES, "got ${encoded.size} bytes")
+        assertTrue(encoded.isNotEmpty())
+        val decoded = encoded.decodeToString()
+        assertFalse(decoded.contains('\uFFFD'), "must not split multi-byte UTF-8 character: $decoded")
+        assertTrue(longPt.startsWith(decoded))
+    }
+
+    @Test
+    fun setup_burst_and_content_start_refresh_emit_custom_road_name_when_configured() {
+        val profile = DashSetupProfile.XMAX_PROBE.copy(initialRoadName = "XMAX Dash")
+        val burst = DashControlResponder.setupBurst(profile)
+        val roadFrame = burst.first { it.serviceType == ServiceType.ROAD }
+        assertEquals("XMAX Dash", roadFrame.payload.decodeToString())
+
+        var currentRoad = "350 m · Av. Paulista"
+        val responder = DashControlResponder(profile = profile, roadNameProvider = { currentRoad })
+        val refresh = responder.onInboundFrame(
+            NaviFrameView(ServiceType.APP_START_CONTENT_UPDATE_REQUEST, byteArrayOf(0x01, 0x00), 1, 0),
+        )
+        assertEquals(
+            listOf(ServiceType.NAV_STATUS, ServiceType.GPS, ServiceType.APP_SETTING, ServiceType.ZOOM, ServiceType.ROAD),
+            refresh.map { it.serviceType },
+        )
+        assertEquals("350 m · Av. Paulista", refresh.last().payload.decodeToString())
+
+        currentRoad = "Blinding Lights - The Weeknd"
+        val refresh2 = responder.onInboundFrame(
+            NaviFrameView(ServiceType.APP_START_CONTENT_UPDATE_REQUEST, byteArrayOf(0x01, 0x00), 1, 0),
+        )
+        assertEquals("Blinding Lights - The Weeknd", refresh2.last().payload.decodeToString())
+    }
+
+    @Test
+    fun mirror_engine_streams_dynamic_road_name_updates_without_breaking_single_writer() {
+        val roadFlow = MutableStateFlow("XMAX Dash")
+        val channel = RecordingChannel(esnFrame + secDataFrame)
+        val job = Job()
+        val engine = MirrorEngine(
+            channel = channel,
+            screen = SilentTestScreen(),
+            setupProfile = DashSetupProfile.XMAX_PROBE.copy(initialRoadName = "XMAX Dash"),
+            roadNameFlow = roadFlow,
+        )
+        try {
+            engine.start(CoroutineScope(job))
+            assertTrue(awaitReplyCondition { channel.totalWrites >= 14 }, "handshake did not complete")
+
+            roadFlow.value = "Blinding Lights - The Weeknd"
+            assertTrue(awaitReplyCondition { channel.totalWrites >= 15 }, "first road update not written")
+
+            roadFlow.value = "350 m · Av. Paulista"
+            assertTrue(awaitReplyCondition { channel.totalWrites >= 16 }, "second road update not written")
+
+            val written = channel.drainWritten()
+            written.forEach(::assertValidWireFrame)
+            val roadFrames = written.filter { NaviLiteCodec.serviceTypeAt(it, 0) == ServiceType.ROAD }
+            assertEquals(
+                listOf("XMAX Dash", "Blinding Lights - The Weeknd", "350 m · Av. Paulista"),
+                roadFrames.map { NaviLiteCodec.payloadAt(it, 0).decodeToString() },
+            )
+            assertFalse(channel.concurrentWriteDetected)
         } finally {
             engine.stop()
             job.cancel()

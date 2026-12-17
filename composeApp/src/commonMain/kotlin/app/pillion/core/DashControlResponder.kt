@@ -13,6 +13,7 @@ data class DashSetupProfile(
     val homeAvailable: Boolean,
     val officeAvailable: Boolean,
     val initialZoomLevel: Int = DEFAULT_INITIAL_ZOOM_LEVEL,
+    val initialRoadName: String = "",
 ) {
     companion object {
         const val DEFAULT_INITIAL_ZOOM_LEVEL = 12
@@ -71,6 +72,7 @@ data class OutboundControlFrame(
  */
 class DashControlResponder(
     private val profile: DashSetupProfile = DashSetupProfile.XMAX_PROBE,
+    private val roadNameProvider: () -> String = { profile.initialRoadName },
 ) {
     var currentZoomLevel: Int = profile.initialZoomLevel
         private set
@@ -87,12 +89,16 @@ class DashControlResponder(
         ServiceType.APP_START_CONTENT_UPDATE_REQUEST -> {
             val contentType = frame.payload.firstOrNull()?.toInt()?.and(0xff) ?: CONTENT_TYPE_NAVI_IMAGE
             if (contentType == CONTENT_TYPE_NAVI_IMAGE) {
-                listOf(
-                    OutboundControlFrame(ServiceType.NAV_STATUS, PDT_VALUE, boolStatusPayload(profile.navActive)),
-                    OutboundControlFrame(ServiceType.GPS, PDT_VALUE, boolStatusPayload(true)),
-                    OutboundControlFrame(ServiceType.APP_SETTING, PDT_VALUE, boolStatusPayload(true)),
-                    OutboundControlFrame(ServiceType.ZOOM, PDT_POINTER, zoomPayload(currentZoomLevel)),
-                )
+                buildList {
+                    add(OutboundControlFrame(ServiceType.NAV_STATUS, PDT_VALUE, boolStatusPayload(profile.navActive)))
+                    add(OutboundControlFrame(ServiceType.GPS, PDT_VALUE, boolStatusPayload(true)))
+                    add(OutboundControlFrame(ServiceType.APP_SETTING, PDT_VALUE, boolStatusPayload(true)))
+                    add(OutboundControlFrame(ServiceType.ZOOM, PDT_POINTER, zoomPayload(currentZoomLevel)))
+                    val roadBytes = roadNamePayload(roadNameProvider())
+                    if (roadBytes.isNotEmpty()) {
+                        add(OutboundControlFrame(ServiceType.ROAD, PDT_POINTER, roadBytes))
+                    }
+                }
             } else {
                 emptyList()
             }
@@ -102,6 +108,7 @@ class DashControlResponder(
 
     companion object {
         const val CONTENT_TYPE_NAVI_IMAGE = 1
+        const val MAX_ROAD_NAME_BYTES = 64
 
         private val ZOOM_TAIL = byteArrayOf(
             0x19, // max level (25) observed in verified SETUP_BURST
@@ -113,6 +120,55 @@ class DashControlResponder(
 
         fun boolStatusPayload(enabled: Boolean): ByteArray =
             if (enabled) byteArrayOf(1, 0) else byteArrayOf(0, 0)
+
+        /**
+         * Encodes a `CUR_ROAD_NAME_UPDATE (svc=3)` payload: raw UTF-8 bytes without length prefix,
+         * sanitized against control chars and non-BMP emojis, truncated safely on UTF-8 character
+         * boundaries to at most [maxBytes] (64 bytes per `docs/PROTOCOL.md`).
+         */
+        fun roadNamePayload(text: String, maxBytes: Int = MAX_ROAD_NAME_BYTES): ByteArray {
+            if (text.isBlank() || maxBytes <= 0) return ByteArray(0)
+            val cleaned = buildString(text.length) {
+                var prevSpace = true
+                for (ch in text) {
+                    if (ch.isSurrogate()) continue
+                    if (ch < ' ' || ch == '\u007f') {
+                        if (!prevSpace) {
+                            append(' ')
+                            prevSpace = true
+                        }
+                        continue
+                    }
+                    if (ch == ' ') {
+                        if (!prevSpace) {
+                            append(' ')
+                            prevSpace = true
+                        }
+                    } else {
+                        append(ch)
+                        prevSpace = false
+                    }
+                }
+            }.trim()
+            if (cleaned.isEmpty()) return ByteArray(0)
+
+            val fullBytes = cleaned.encodeToByteArray()
+            if (fullBytes.size <= maxBytes) return fullBytes
+
+            val truncated = StringBuilder(cleaned.length)
+            var usedBytes = 0
+            for (ch in cleaned) {
+                val charBytes = when {
+                    ch.code <= 0x7F -> 1
+                    ch.code <= 0x7FF -> 2
+                    else -> 3
+                }
+                if (usedBytes + charBytes > maxBytes) break
+                truncated.append(ch)
+                usedBytes += charBytes
+            }
+            return truncated.toString().trimEnd().encodeToByteArray()
+        }
 
         /**
          * Builds a 10-byte `MAP_ZOOM_LEVEL_UPDATE` payload matching the wire format accepted by
@@ -134,7 +190,7 @@ class DashControlResponder(
             OutboundControlFrame(ServiceType.GPS, PDT_VALUE, boolStatusPayload(true)),
             OutboundControlFrame(ServiceType.APP_SETTING, PDT_VALUE, boolStatusPayload(false)),
             OutboundControlFrame(ServiceType.ZOOM, PDT_POINTER, zoomPayload(profile.initialZoomLevel)),
-            OutboundControlFrame(ServiceType.ROAD, PDT_POINTER, ByteArray(0)),
+            OutboundControlFrame(ServiceType.ROAD, PDT_POINTER, roadNamePayload(profile.initialRoadName)),
             OutboundControlFrame(ServiceType.SPEED_LIMIT, PDT_POINTER, SPEED_LIMIT_NONE_PAYLOAD.copyOf()),
             OutboundControlFrame(ServiceType.GPS, PDT_VALUE, boolStatusPayload(true)),
             OutboundControlFrame(ServiceType.APP_SETTING, PDT_VALUE, boolStatusPayload(true)),

@@ -19,6 +19,7 @@ import app.pillion.core.DashMargins
 import app.pillion.core.DashMarginColor
 import app.pillion.core.DashDpi
 import app.pillion.core.DashResolution
+import app.pillion.core.DashSetupProfile
 import app.pillion.core.MirrorEngine
 import app.pillion.core.NaviFrameView
 import app.pillion.core.ScreenSource
@@ -297,6 +298,11 @@ class CaptureService : Service() {
         activeXmaxMediaBridge = mediaBridge
         batteryMonitor.start()
         mediaBridge.start()
+        scope.launch {
+            XmaxMediaNotificationListener.activeNavigation.collect { nav ->
+                controller.updateNavigation(nav)
+            }
+        }
 
         val source = XmaxDashScreenSource(
             controller = controller,
@@ -307,6 +313,8 @@ class CaptureService : Service() {
             maxFps = fps,
             retryInitialConnection = true,
             onInboundFrame = controller::onInboundFrame,
+            setupProfile = DashSetupProfile.XMAX_PROBE.copy(initialRoadName = controller.roadBarText.value),
+            roadNameFlow = controller.roadBarText,
         )
     }
 
@@ -315,6 +323,8 @@ class CaptureService : Service() {
         maxFps: Int,
         retryInitialConnection: Boolean = false,
         onInboundFrame: (NaviFrameView) -> Unit = {},
+        setupProfile: DashSetupProfile = DashSetupProfile.XMAX_PROBE,
+        roadNameFlow: StateFlow<String>? = null,
     ) {
         val mirror = MirrorEngine(
             channel = RfcommByteChannel(),
@@ -322,6 +332,8 @@ class CaptureService : Service() {
             maxFps = maxFps,
             retryInitialConnection = retryInitialConnection,
             onInboundFrame = onInboundFrame,
+            setupProfile = setupProfile,
+            roadNameFlow = roadNameFlow,
         )
         engine = mirror
         scope.launch {

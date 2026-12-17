@@ -34,6 +34,7 @@ class MirrorEngine(
     private val retryInitialConnection: Boolean = false,
     private val onInboundFrame: (NaviFrameView) -> Unit = {},
     private val setupProfile: DashSetupProfile = DashSetupProfile.XMAX_PROBE,
+    private val roadNameFlow: StateFlow<String>? = null,
 ) {
     private val _state = MutableStateFlow<MirrorState>(MirrorState.Idle)
     val state: StateFlow<MirrorState> = _state.asStateFlow()
@@ -158,7 +159,28 @@ class MirrorEngine(
             capacity = CONTROL_QUEUE_CAPACITY,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
         )
-        val responder = DashControlResponder(setupProfile)
+        val responder = DashControlResponder(
+            profile = setupProfile,
+            roadNameProvider = { roadNameFlow?.value ?: setupProfile.initialRoadName },
+        )
+        val roadNameCollector = roadNameFlow?.let { flow ->
+            launch(Dispatchers.Default) {
+                var lastSent = setupProfile.initialRoadName
+                flow.collect { next ->
+                    if (!running) return@collect
+                    if (next != lastSent) {
+                        lastSent = next
+                        outboundControl.trySend(
+                            OutboundControlFrame(
+                                serviceType = ServiceType.ROAD,
+                                payloadDataType = PDT_POINTER,
+                                payload = DashControlResponder.roadNamePayload(next),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
         val receiver = launch(ioDispatcher) {
             try {
                 while (running && isActive) {
@@ -263,6 +285,7 @@ class MirrorEngine(
             // Closing the transport is essential: cancelling a coroutine alone cannot unblock
             // a socket InputStream.read() on all Android Bluetooth implementations.
             runCatching { channel.close() }
+            roadNameCollector?.cancel()
             receiver.cancel()
             incomingFrames.cancel()
             outboundControl.cancel()

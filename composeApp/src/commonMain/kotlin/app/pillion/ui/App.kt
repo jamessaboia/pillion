@@ -32,6 +32,7 @@ import app.pillion.core.xmax.XmaxActionExecutor
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDashState
 import app.pillion.core.xmax.XmaxMenuItem
+import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
 import app.pillion.core.xmax.defaultXmaxMenuItems
@@ -61,6 +62,7 @@ fun App(
     onOpenMediaAccessSettings: (() -> Unit)? = null,
     xmaxPreviewBattery: StateFlow<XmaxPhoneBattery?> = MutableStateFlow(null),
     xmaxPreviewNowPlaying: StateFlow<XmaxNowPlaying?> = MutableStateFlow(null),
+    xmaxPreviewNavigation: StateFlow<XmaxNavGuidance?> = MutableStateFlow(null),
     xmaxPreviewActionExecutor: XmaxActionExecutor? = null,
     renderXmaxPreview: ((XmaxDashState) -> XmaxPreviewFrame)? = null,
     castMode: StateFlow<CastMode> = MutableStateFlow(CastMode.NONE),
@@ -95,6 +97,7 @@ fun App(
         val mediaAccessGranted by xmaxMediaAccessGranted.collectAsState()
         val previewBattery by xmaxPreviewBattery.collectAsState()
         val previewNowPlaying by xmaxPreviewNowPlaying.collectAsState()
+        val previewNavigation by xmaxPreviewNavigation.collectAsState()
         val localPreviewController = remember(xmaxInstalledItems, xmaxPreviewActionExecutor) {
             XmaxDashController(
                 initialItems = xmaxInstalledItems,
@@ -110,6 +113,9 @@ fun App(
         }
         LaunchedEffect(previewNowPlaying, localPreviewController) {
             localPreviewController.updateNowPlaying(previewNowPlaying)
+        }
+        LaunchedEffect(previewNavigation, localPreviewController) {
+            localPreviewController.updateNavigation(previewNavigation)
         }
         var dashEnabled by remember { mutableStateOf(settingsStore?.dashEnabled() ?: false) }
         var dashResolution by remember { mutableStateOf(settingsStore?.dashResolution() ?: DashResolution.DEFAULT) }
@@ -144,6 +150,7 @@ fun App(
                 onOpenMediaAccessSettings = onOpenMediaAccessSettings,
                 realBattery = previewBattery,
                 realNowPlaying = previewNowPlaying,
+                realNavigation = previewNavigation,
                 renderPreview = renderXmaxPreview,
                 onBack = { showXmaxPreview = false },
             )

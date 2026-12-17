@@ -141,6 +141,63 @@ class XmaxMediaSessionBridge(
         }
     }
 
+    /**
+     * Skips to the next track on Spotify (or the active media session), working even when the phone
+     * screen is locked/off in the rider's pocket.
+     */
+    fun skipToNext(): XmaxActionOutcome = dispatchTrackTransport(
+        actionName = "NEXT",
+        successTitle = "NEXT TRACK",
+        fallbackKeyCode = KeyEvent.KEYCODE_MEDIA_NEXT,
+        transportCall = { it.transportControls.skipToNext() },
+    )
+
+    /**
+     * Skips to the previous track on Spotify (or the active media session), working even when the
+     * phone screen is locked/off in the rider's pocket.
+     */
+    fun skipToPrevious(): XmaxActionOutcome = dispatchTrackTransport(
+        actionName = "PREVIOUS",
+        successTitle = "PREV TRACK",
+        fallbackKeyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+        transportCall = { it.transportControls.skipToPrevious() },
+    )
+
+    private fun dispatchTrackTransport(
+        actionName: String,
+        successTitle: String,
+        fallbackKeyCode: Int,
+        transportCall: (MediaController) -> Unit,
+    ): XmaxActionOutcome {
+        val granted = isNotificationAccessGranted(appContext)
+        onAccessChanged(granted)
+        if (!granted) {
+            Logger.d("xmax-dash: media $actionName blocked (notification access not granted)")
+            return XmaxActionOutcome.Warning(
+                title = "MEDIA ACCESS",
+                subtitle = "Enable in Pillion",
+            )
+        }
+
+        val controller = findTargetController()
+        if (controller != null) {
+            val subtitle = extractTitle(controller.metadata).ifBlank { "Spotify" }
+            val result = runCatching { transportCall(controller) }
+            if (result.isSuccess) {
+                Logger.d("xmax-dash: media pkg=${controller.packageName} action=$actionName")
+                return XmaxActionOutcome.Success(title = successTitle, subtitle = subtitle)
+            }
+        }
+
+        val dispatched = dispatchMediaKey(fallbackKeyCode)
+        Logger.d("xmax-dash: media fallback keyevent action=$actionName dispatched=$dispatched")
+        return if (dispatched) {
+            XmaxActionOutcome.Success(title = successTitle, subtitle = "Spotify")
+        } else {
+            XmaxActionOutcome.Warning(title = "SPOTIFY", subtitle = "No active player")
+        }
+    }
+
     private fun findTargetController(): MediaController? {
         val fresh = runCatching {
             mediaSessionManager?.getActiveSessions(listenerComponent)
@@ -256,11 +313,14 @@ class XmaxMediaSessionBridge(
             ?: ""
     }
 
-    private fun dispatchMediaPlayPauseKey(): Boolean {
+    private fun dispatchMediaPlayPauseKey(): Boolean =
+        dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+
+    private fun dispatchMediaKey(keyCode: Int): Boolean {
         val audio = appContext.getSystemService(AudioManager::class.java) ?: return false
         return runCatching {
-            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
-            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
             true
         }.getOrDefault(false)
     }

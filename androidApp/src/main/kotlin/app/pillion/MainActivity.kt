@@ -26,6 +26,7 @@ import app.pillion.android.SdlMirrorController
 import app.pillion.android.XmaxBatteryMonitor
 import app.pillion.android.XmaxDashRenderer
 import app.pillion.android.XmaxInstalledAppsResolver
+import app.pillion.android.XmaxMediaNotificationListener
 import app.pillion.android.XmaxMediaSessionBridge
 import app.pillion.android.sdl.ProjectionHolder
 import app.pillion.android.sdl.SdlService
@@ -138,6 +139,7 @@ class MainActivity : ComponentActivity() {
                 onOpenMediaAccessSettings = { XmaxMediaSessionBridge.openNotificationAccessSettings(this) },
                 xmaxPreviewBattery = xmaxPreviewBattery,
                 xmaxPreviewNowPlaying = xmaxPreviewNowPlaying,
+                xmaxPreviewNavigation = XmaxMediaNotificationListener.activeNavigation,
                 xmaxPreviewActionExecutor = previewActionExecutor,
                 renderXmaxPreview = { dashState ->
                     val jpeg = XmaxDashRenderer.renderJpeg(dashState)

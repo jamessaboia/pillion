@@ -10,6 +10,7 @@ import app.pillion.core.xmax.XmaxActionOutcome
 import app.pillion.core.xmax.XmaxAppId
 import app.pillion.core.xmax.XmaxDashState
 import app.pillion.core.xmax.XmaxMenuItem
+import app.pillion.core.xmax.XmaxSpotifyAction
 
 /**
  * Android implementation of [XmaxActionExecutor]:
@@ -30,6 +31,15 @@ class AndroidXmaxActionExecutor(
             XmaxAppId.SPOTIFY -> mediaBridge.togglePlayPause()
             XmaxAppId.GOOGLE_MAPS,
             XmaxAppId.WAZE -> launchAppIfUnlocked(item)
+        }
+    }
+
+    override fun executeSpotifyAction(action: XmaxSpotifyAction, state: XmaxDashState): XmaxActionOutcome {
+        return when (action) {
+            XmaxSpotifyAction.TOGGLE_PLAY_PAUSE -> mediaBridge.togglePlayPause()
+            XmaxSpotifyAction.NEXT -> mediaBridge.skipToNext()
+            XmaxSpotifyAction.PREVIOUS -> mediaBridge.skipToPrevious()
+            XmaxSpotifyAction.BACK -> XmaxActionOutcome.Success("LAUNCHER", "")
         }
     }
 

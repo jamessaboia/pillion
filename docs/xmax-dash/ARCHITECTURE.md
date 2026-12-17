@@ -22,14 +22,15 @@ Consult these exact paths instead of re-scanning the repo.
 2. **Frame Sources (`ScreenSource` interface):**
    - Contract (`latestFrame(): ByteArray?`, `resizeOutput(w, h)`): `composeApp/src/commonMain/kotlin/app/pillion/core/ScreenSource.kt`
    - Phone mirror (`CastMode.MIRROR`): `androidApp/src/main/kotlin/app/pillion/android/MediaProjectionScreenSource.kt` (`ImageReader` -> `Bitmap` -> JPEG quality 40)
-   - Dedicated XMAX Dash (`CastMode.XMAX_DASH` — SPEC-03 + SPEC-04, no `MediaProjection`, no ADB, screen-off resilient):
-     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashModel.kt` (launcher state, `XmaxMenuItem`, `XmaxPhoneBattery`, `XmaxNowPlaying`, `XmaxActionExecutor` seam, silent `parseVehicleSpeed` for `svc=65`)
-     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashController.kt` (thread-safe state machine consuming `MirrorEngine.onInboundFrame`: `51` Up + double-Up confirm, `52` Down, `49` Select confirm, `48`/`50`/`53`/`54` diagnostics, silent `65` speed; executes `XmaxActionExecutor` safely outside CAS updates)
+   - Dedicated XMAX Dash (`CastMode.XMAX_DASH` — SPEC-03..05, no `MediaProjection`, no ADB, screen-off resilient):
+     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashModel.kt` (launcher + Spotify deck state, `XmaxDeckMode`, `XmaxSpotifyAction`, `XmaxMenuItem`, `XmaxPhoneBattery`, `XmaxNowPlaying`, `XmaxNavGuidance`, `XmaxManeuverIcon`, `formatXmaxRoadBarText`, `XmaxActionExecutor` seam, silent `parseVehicleSpeed` for `svc=65`)
+     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxNavParser.kt` (pure KMP PT-BR/EN parser converting raw Google Maps ongoing notification fields into `XmaxNavGuidance`)
+     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashController.kt` (thread-safe state machine consuming `MirrorEngine.onInboundFrame`: `51` Up + alternating `51→52` Rock Confirm ≤ 450 ms, `52` Down, `49` Select confirm, `48`/`50`/`53`/`54` diagnostics, silent `65` speed, `LAUNCHER` ↔ `SPOTIFY_DECK` navigation, cadence `dtMs` logging, and live `roadBarText: StateFlow<String>`)
      - `androidApp/src/main/kotlin/app/pillion/android/XmaxInstalledAppsResolver.kt` (detects Google Maps, Waze, Spotify via `PackageManager`)
      - `androidApp/src/main/kotlin/app/pillion/android/XmaxBatteryMonitor.kt` (sticky + live `ACTION_BATTERY_CHANGED` phone battery monitor)
-     - `androidApp/src/main/kotlin/app/pillion/android/XmaxMediaNotificationListener.kt` + `XmaxMediaSessionBridge.kt` (`NotificationListenerService` + `MediaSessionManager` bridge for live Spotify Now Playing metadata and screen-off Play/Pause)
-     - `androidApp/src/main/kotlin/app/pillion/android/AndroidXmaxActionExecutor.kt` (executes Spotify Play/Pause via `XmaxMediaSessionBridge` and launches Maps/Waze when unlocked, returning locked-phone warning safely when asleep)
-     - `androidApp/src/main/kotlin/app/pillion/android/XmaxDashRenderer.kt` (`480×234` Coolwalk high-contrast dark Canvas renderer & JPEG encoder at quality `42` targeting ≤ 5–6 KB/frame, verified `50 px` left + `46 px` bottom safe gutters, zero left-LCD duplication, BT+Battery status strip + Dynamic Hero Card + 3 vertical app cards)
+     - `androidApp/src/main/kotlin/app/pillion/android/XmaxMediaNotificationListener.kt` + `XmaxMediaSessionBridge.kt` (`NotificationListenerService` parsing live Google Maps TBT into `activeNavigation: StateFlow<XmaxNavGuidance?>` + `MediaSessionManager` bridge for live Spotify metadata and screen-off Play/Pause/Next/Previous)
+     - `androidApp/src/main/kotlin/app/pillion/android/AndroidXmaxActionExecutor.kt` (executes Spotify Play/Pause/Next/Previous via `XmaxMediaSessionBridge` and launches Maps/Waze when unlocked, returning locked-phone warning safely when asleep)
+     - `androidApp/src/main/kotlin/app/pillion/android/XmaxDashRenderer.kt` (`480×234` Coolwalk high-contrast dark Canvas renderer & JPEG encoder at quality `42` targeting ≤ 5–6 KB/frame, verified `50 px` left + `46 px` bottom safe gutters, zero left-LCD duplication, BT+Battery status strip + Dynamic Hero Card with TBT vector maneuver arrows / Spotify Now Playing / Confirmation takeover + 3-card Launcher & 4-card Spotify Controls Deck)
      - `androidApp/src/main/kotlin/app/pillion/android/XmaxDashScreenSource.kt` (dirty-check cached `ScreenSource` keyed by `(version, hasFeedback, width, height)` feeding `MirrorEngine`)
    - Dedicated screen-off dash (`CastMode.DASH`, upstream ADB virtual display):
      - `androidApp/src/main/kotlin/app/pillion/android/DashModeScreenSource.kt` (switches between status card and virtual display stream)
@@ -40,8 +41,8 @@ Consult these exact paths instead of re-scanning the repo.
    - Wire codec (`"nAl@"` header + CRC-32/MPEG-2): `composeApp/src/commonMain/kotlin/app/pillion/protocol/NaviLiteCodec.kt`, `Crc32Mpeg2.kt`, `Auth.kt`, `ServiceType.kt`
    - Display negotiation (`006-B3952*` -> `480×234`, default `480×240`): `composeApp/src/commonMain/kotlin/app/pillion/core/NaviLiteDisplay.kt`
    - Handshake & profiled 11-frame `SETUP_BURST` (`DashSetupProfile.XMAX_PROBE` / `UPSTREAM_DEFAULT`): `composeApp/src/commonMain/kotlin/app/pillion/core/Handshake.kt`
-   - Control-frame responder & payload builders (`MAP_ZOOM_LEVEL_UPDATE`, `APP_START_CONTENT_UPDATE_REQUEST` state refresh, `setupBurst`): `composeApp/src/commonMain/kotlin/app/pillion/core/DashControlResponder.kt`
-   - Stop-and-wait streaming loop & single-writer outbound control queue (`sendImage` -> `awaitImageAck`, `outboundControl` drain, 2000ms timeout, 1500ms reconnect): `composeApp/src/commonMain/kotlin/app/pillion/core/MirrorEngine.kt`
+   - Control-frame responder & payload builders (`MAP_ZOOM_LEVEL_UPDATE`, `CUR_ROAD_NAME_UPDATE` UTF-8 ≤ 64 B encoder, `APP_START_CONTENT_UPDATE_REQUEST` state + road-bar refresh, `setupBurst`): `composeApp/src/commonMain/kotlin/app/pillion/core/DashControlResponder.kt`
+   - Stop-and-wait streaming loop & single-writer outbound control queue (`sendImage` -> `awaitImageAck`, `outboundControl` drain, optional `roadNameFlow` collector for live `svc=3` updates, 2000ms timeout, 1500ms reconnect): `composeApp/src/commonMain/kotlin/app/pillion/core/MirrorEngine.kt`
 4. **Bluetooth RFCOMM Transport:**
    - Transport contract: `composeApp/src/commonMain/kotlin/app/pillion/core/ByteChannel.kt`
    - Android BT Classic SPP (`00007220-0000-1000-8000-00805F9B34FB`, matches bonded `YCCU*` / `*CCU*`): `androidApp/src/main/kotlin/app/pillion/android/RfcommByteChannel.kt` (`open`, `write`, `read`)
