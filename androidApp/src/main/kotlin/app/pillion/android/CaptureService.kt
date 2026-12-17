@@ -50,6 +50,8 @@ class CaptureService : Service() {
     private var dashEnabled = false
     private var dashSource: DashStreamScreenSource? = null
     private var dashModeSource: DashModeScreenSource? = null
+    private var xmaxBatteryMonitor: XmaxBatteryMonitor? = null
+    private var xmaxMediaBridge: XmaxMediaSessionBridge? = null
     private var screenReceiver: BroadcastReceiver? = null
     @Volatile private var dashPromotedAtMs = 0L
     @Volatile private var dashSawLockedKeyguard = false
@@ -272,8 +274,30 @@ class CaptureService : Service() {
             return
         }
         val items = XmaxInstalledAppsResolver.resolveItems(this)
-        val controller = XmaxDashController(initialItems = items, isPreview = false)
+        var controllerRef: XmaxDashController? = null
+        val mediaBridge = XmaxMediaSessionBridge(
+            context = this,
+            onNowPlayingChanged = { np -> controllerRef?.updateNowPlaying(np) },
+            onAccessChanged = { granted -> controllerRef?.setMediaAccessGranted(granted) },
+        )
+        val actionExecutor = AndroidXmaxActionExecutor(this, mediaBridge)
+        val controller = XmaxDashController(
+            initialItems = items,
+            isPreview = false,
+            actionExecutor = actionExecutor,
+        )
+        controllerRef = controller
         _xmaxController.value = controller
+
+        val batteryMonitor = XmaxBatteryMonitor(this) { battery ->
+            controller.updateBattery(battery)
+        }
+        xmaxBatteryMonitor = batteryMonitor
+        xmaxMediaBridge = mediaBridge
+        activeXmaxMediaBridge = mediaBridge
+        batteryMonitor.start()
+        mediaBridge.start()
+
         val source = XmaxDashScreenSource(
             controller = controller,
             jpegQuality = XmaxDashRenderer.DEFAULT_JPEG_QUALITY,
@@ -344,6 +368,11 @@ class CaptureService : Service() {
         stopping = true
         screenReceiver?.let { runCatching { unregisterReceiver(it) } }
         screenReceiver = null
+        xmaxBatteryMonitor?.stop()
+        xmaxBatteryMonitor = null
+        xmaxMediaBridge?.stop()
+        if (activeXmaxMediaBridge === xmaxMediaBridge) activeXmaxMediaBridge = null
+        xmaxMediaBridge = null
         dashPromotedAtMs = 0L
         promotionGeneration++
         engine?.stop()
@@ -459,5 +488,12 @@ class CaptureService : Service() {
         val mode: StateFlow<CastMode> = _mode.asStateFlow()
         private val _xmaxController = MutableStateFlow<XmaxDashController?>(null)
         val xmaxController: StateFlow<XmaxDashController?> = _xmaxController.asStateFlow()
+
+        @Volatile private var activeXmaxMediaBridge: XmaxMediaSessionBridge? = null
+
+        /** Re-checks Notification Access when returning from Android Settings during an active session. */
+        fun refreshXmaxMediaAccess() {
+            activeXmaxMediaBridge?.refresh()
+        }
     }
 }

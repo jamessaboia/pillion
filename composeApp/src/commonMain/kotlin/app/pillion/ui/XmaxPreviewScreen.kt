@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDashState
+import app.pillion.core.xmax.XmaxNowPlaying
+import app.pillion.core.xmax.XmaxPhoneBattery
 import app.pillion.protocol.ServiceType
 import kotlinx.coroutines.delay
 
@@ -59,12 +62,17 @@ data class XmaxPreviewFrame(
     val jpegBytes: Int,
 )
 
+private const val JPEG_BUDGET_BYTES = 6 * 1024
+
 @Composable
 internal fun XmaxPreviewScreen(
     controller: XmaxDashController,
     isLiveSession: Boolean,
+    mediaAccessGranted: Boolean,
+    onOpenMediaAccessSettings: (() -> Unit)?,
+    realBattery: XmaxPhoneBattery?,
+    realNowPlaying: XmaxNowPlaying?,
     renderPreview: (XmaxDashState) -> XmaxPreviewFrame,
-    clockProvider: () -> String,
     onBack: () -> Unit,
 ) {
     val rawState by controller.state.collectAsState()
@@ -72,21 +80,22 @@ internal fun XmaxPreviewScreen(
     var showSafeZoneOverlay by remember { mutableStateOf(false) }
 
     LaunchedEffect(rawState.activeFeedback != null) {
-        while (true) {
-            delay(if (rawState.activeFeedback != null) 250L else 15_000L)
+        while (rawState.activeFeedback != null) {
+            delay(250L)
             tick++
         }
     }
 
-    val clockText = remember(tick) { clockProvider() }
-    val snapshot = remember(rawState, clockText, tick) {
-        controller.snapshot(clockText)
+    val snapshot = remember(rawState, tick) {
+        controller.snapshot()
     }
     val frame = remember(snapshot) { renderPreview(snapshot) }
     val kbText = remember(frame.jpegBytes) {
         val tenths = (frame.jpegBytes * 10) / 1024
         "${tenths / 10}.${tenths % 10} KB"
     }
+    val withinBudget = frame.jpegBytes <= JPEG_BUDGET_BYTES
+    val budgetColor = if (withinBudget) Color(0xFF16A34A) else Color(0xFFD97706)
 
     Column(
         modifier = Modifier
@@ -109,10 +118,11 @@ internal fun XmaxPreviewScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    "480×234 JPEG · $kbText/frame",
+                    "480×234 JPEG · $kbText/frame · ${if (withinBudget) "≤ 6 KB OK" else "> 6 KB"}",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = budgetColor,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }
@@ -140,11 +150,11 @@ internal fun XmaxPreviewScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (showSafeZoneOverlay) {
-                    // Simulates the Yamaha left-edge Up/Down overlay column (~30 / 480 width).
+                    // Simulates the Yamaha left-edge Up/Down overlay column (~50 / 480 width).
                     Column(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .fillMaxWidth(30f / 480f)
+                            .fillMaxWidth(50f / 480f)
                             .background(Color(0x662997FF))
                             .border(1.dp, Color(0xAA38BDF8)),
                         verticalArrangement = Arrangement.SpaceEvenly,
@@ -152,6 +162,23 @@ internal fun XmaxPreviewScreen(
                     ) {
                         Text("▲", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text("▼", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    // Simulates the Yamaha native bottom "Estrada" (CUR_ROAD_NAME_UPDATE svc=3) bar (~46 / 234 height).
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .fillMaxHeight(46f / 234f)
+                            .background(Color(0xCC000000))
+                            .border(1.dp, Color(0xAAF59E0B)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Estrada (Yamaha native bar · 46 px)",
+                            color = Color(0xFFFDE68A),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
@@ -165,7 +192,7 @@ internal fun XmaxPreviewScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                "Show Yamaha ▲/▼ left overlay guide",
+                "Show Yamaha ▲/▼ & 'Estrada' overlay guides",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -173,6 +200,48 @@ internal fun XmaxPreviewScreen(
                 checked = showSafeZoneOverlay,
                 onCheckedChange = { showSafeZoneOverlay = it },
             )
+        }
+
+        // Spotify Notification Access row
+        if (onOpenMediaAccessSettings != null) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Spotify Media Access",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (mediaAccessGranted) "Granted — live Now Playing & Play/Pause active"
+                            else "Required for live Spotify track info & screen-off Play/Pause",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (!mediaAccessGranted) {
+                        FilledTonalButton(onClick = onOpenMediaAccessSettings) {
+                            Text("Enable")
+                        }
+                    } else {
+                        Text(
+                            "OK",
+                            color = Color(0xFF16A34A),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -190,7 +259,7 @@ internal fun XmaxPreviewScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "Tap ▲ twice quickly (≤650 ms) or press Select (49) to confirm the focused app.",
+                    "Tap ▲ twice quickly (≤650 ms) or Select (49) to trigger real action & Hero confirmation.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -239,7 +308,7 @@ internal fun XmaxPreviewScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Speed telemetry (svc=65) simulator
+        // Coolwalk Hero & Telemetry Simulator
         Surface(
             shape = RoundedCornerShape(14.dp),
             tonalElevation = 2.dp,
@@ -247,33 +316,92 @@ internal fun XmaxPreviewScreen(
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text(
-                    "Speed Telemetry Simulator (svc=65)",
+                    "Hero & Telemetry Simulator",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.height(8.dp))
+                Text(
+                    "Spotify Hero state",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val currentSpeed = snapshot.speed?.value
                     FilterChip(
-                        selected = currentSpeed == null,
-                        onClick = { controller.clearSpeed() },
-                        label = { Text("--") },
+                        selected = snapshot.nowPlaying == null,
+                        onClick = { controller.updateNowPlaying(null) },
+                        label = { Text("Idle") },
                     )
-                    listOf(0, 42, 88, 115).forEach { kmh ->
-                        FilterChip(
-                            selected = currentSpeed == kmh,
-                            onClick = { controller.simulateSpeed(kmh) },
-                            label = { Text("$kmh") },
-                        )
-                    }
+                    FilterChip(
+                        selected = snapshot.nowPlaying?.isPlaying == true,
+                        onClick = {
+                            controller.updateNowPlaying(
+                                realNowPlaying?.copy(isPlaying = true) ?: XmaxNowPlaying(
+                                    title = "Blinding Lights",
+                                    artist = "The Weeknd",
+                                    isPlaying = true,
+                                ),
+                            )
+                        },
+                        label = { Text("Playing") },
+                    )
+                    FilterChip(
+                        selected = snapshot.nowPlaying?.isPlaying == false,
+                        onClick = {
+                            controller.updateNowPlaying(
+                                realNowPlaying?.copy(isPlaying = false) ?: XmaxNowPlaying(
+                                    title = "Blinding Lights",
+                                    artist = "The Weeknd",
+                                    isPlaying = false,
+                                ),
+                            )
+                        },
+                        label = { Text("Paused") },
+                    )
                 }
-                Spacer(Modifier.height(4.dp))
+
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    if (isLiveSession) "Connected to live XMAX Dash session."
-                    else "Offline preview — detects Google Maps, Waze, and Spotify installed on this phone.",
+                    "Phone battery & silent bike speed (svc=65)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = snapshot.battery == realBattery && realBattery != null,
+                        onClick = { controller.updateBattery(realBattery ?: XmaxPhoneBattery(84, false)) },
+                        label = { Text("Real") },
+                    )
+                    FilterChip(
+                        selected = snapshot.battery == XmaxPhoneBattery(18, false),
+                        onClick = { controller.updateBattery(XmaxPhoneBattery(18, false)) },
+                        label = { Text("18%") },
+                    )
+                    FilterChip(
+                        selected = snapshot.battery == XmaxPhoneBattery(62, true),
+                        onClick = { controller.updateBattery(XmaxPhoneBattery(62, true)) },
+                        label = { Text("+62%") },
+                    )
+                    FilterChip(
+                        selected = snapshot.speed?.value == 72,
+                        onClick = {
+                            if (snapshot.speed == null) controller.simulateSpeed(72)
+                            else controller.clearSpeed()
+                        },
+                        label = { Text("svc65") },
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+                val silentSpeed = snapshot.speed?.let { "${it.value} ${it.unit.label}" } ?: "--"
+                Text(
+                    "Silent svc=65 speed in memory: $silentSpeed (hidden on TFT — bike left LCD owns speed).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

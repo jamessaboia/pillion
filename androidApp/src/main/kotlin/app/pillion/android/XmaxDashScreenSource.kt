@@ -2,21 +2,17 @@ package app.pillion.android
 
 import app.pillion.core.ScreenSource
 import app.pillion.core.xmax.XmaxDashController
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * Pull-based [ScreenSource] rendering the dedicated XMAX Dash UI directly in-process
+ * Pull-based [ScreenSource] rendering the dedicated XMAX Dash Coolwalk UI directly in-process
  * without MediaProjection or ADB, surviving phone screen lock during a ride.
  *
- * Caches the latest encoded JPEG and only re-renders when state version, feedback visibility,
- * displayed clock minute, or output dimensions change.
+ * Caches the latest encoded JPEG and only re-renders when state version, active Hero feedback
+ * visibility, or output dimensions change.
  */
 class XmaxDashScreenSource(
     private val controller: XmaxDashController,
     private val jpegQuality: Int = XmaxDashRenderer.DEFAULT_JPEG_QUALITY,
-    private val clockProvider: () -> String = { currentClockText() },
 ) : ScreenSource {
 
     private var width = XmaxDashRenderer.DEFAULT_WIDTH
@@ -27,7 +23,6 @@ class XmaxDashScreenSource(
     private data class CacheKey(
         val version: Long,
         val hasFeedback: Boolean,
-        val clockText: String,
         val width: Int,
         val height: Int,
     )
@@ -45,13 +40,11 @@ class XmaxDashScreenSource(
     }
 
     override fun latestFrame(): ByteArray {
-        val clockText = clockProvider()
-        val snapshot = controller.snapshot(clockText)
+        val snapshot = controller.snapshot()
         synchronized(this) {
             val key = CacheKey(
                 version = snapshot.version,
                 hasFeedback = snapshot.activeFeedback != null,
-                clockText = snapshot.clockText,
                 width = width,
                 height = height,
             )
@@ -73,10 +66,5 @@ class XmaxDashScreenSource(
             lastCacheKey = null
             cachedFrame = null
         }
-    }
-
-    companion object {
-        fun currentClockText(): String =
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
     }
 }

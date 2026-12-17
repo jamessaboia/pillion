@@ -22,32 +22,60 @@ enum class SpeedUnit(val label: String) {
     MPH("mph"),
 }
 
-/** Vehicle speed telemetry reported by the Yamaha XMAX CCU. */
+/** Vehicle speed telemetry reported silently by the Yamaha XMAX CCU (`svc=65`). */
 data class XmaxSpeedReading(
     val value: Int,
     val unit: SpeedUnit,
 )
 
-/** Visual tone for transient bottom-bar feedback on the XMAX TFT. */
+/** Phone battery telemetry shown in the XMAX Dash left status header. */
+data class XmaxPhoneBattery(
+    val percent: Int,
+    val isCharging: Boolean = false,
+)
+
+/** Live media playback metadata (Spotify-first) rendered in the left Hero Card. */
+data class XmaxNowPlaying(
+    val title: String,
+    val artist: String = "",
+    val isPlaying: Boolean = false,
+    val packageName: String = PKG_SPOTIFY,
+)
+
+/** Visual tone for the high-contrast full-card Hero takeover feedback on the XMAX TFT. */
 enum class XmaxFeedbackKind {
     CONFIRMED,
-    NOT_INSTALLED,
+    WARNING,
     DIAGNOSTIC,
 }
 
-/** Transient confirmation or diagnostic toast rendered on the XMAX TFT. */
+/** Transient full-card Hero takeover shown when an action or native cluster command triggers. */
 data class XmaxActionFeedback(
-    val message: String,
+    val title: String,
+    val subtitle: String,
     val kind: XmaxFeedbackKind,
     val expiresAtMs: Long,
 )
+
+/** Platform-agnostic result returned by [XmaxActionExecutor] on item confirmation. */
+sealed class XmaxActionOutcome {
+    data class Success(val title: String, val subtitle: String) : XmaxActionOutcome()
+    data class Warning(val title: String, val subtitle: String) : XmaxActionOutcome()
+}
+
+/** Seam isolating platform side-effects (Spotify Play/Pause, app launch) from [XmaxDashController]. */
+fun interface XmaxActionExecutor {
+    fun execute(item: XmaxMenuItem, state: XmaxDashState): XmaxActionOutcome
+}
 
 /** Immutable state snapshot rendered by XmaxDashRenderer and XmaxPreviewScreen. */
 data class XmaxDashState(
     val items: List<XmaxMenuItem> = defaultXmaxMenuItems(),
     val selectedIndex: Int = 0,
     val speed: XmaxSpeedReading? = null,
-    val clockText: String = "--:--",
+    val battery: XmaxPhoneBattery? = null,
+    val nowPlaying: XmaxNowPlaying? = null,
+    val mediaAccessGranted: Boolean = false,
     val linkConnected: Boolean = false,
     val isPreview: Boolean = false,
     val activeFeedback: XmaxActionFeedback? = null,

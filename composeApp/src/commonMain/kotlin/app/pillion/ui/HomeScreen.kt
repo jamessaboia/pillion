@@ -60,6 +60,8 @@ internal fun HomeScreen(
     onStartXmaxDash: () -> Unit = {},
     onStopXmaxDash: () -> Unit = {},
     onOpenXmaxPreview: (() -> Unit)? = null,
+    xmaxMediaAccessGranted: Boolean = true,
+    onOpenMediaAccessSettings: (() -> Unit)? = null,
     showDash: Boolean = false,
     dashReady: Boolean = false,
     onStartDash: () -> Unit = {},
@@ -121,6 +123,33 @@ internal fun HomeScreen(
                         shape = RoundedCornerShape(16.dp),
                     ) {
                         Text("Preview", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            if (!xmaxMediaAccessGranted && onOpenMediaAccessSettings != null) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenMediaAccessSettings),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "Enable Spotify Media Access (Now Playing & Play/Pause)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }

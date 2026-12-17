@@ -7,11 +7,16 @@ import app.pillion.core.ScreenSource
 import app.pillion.core.nowMs
 import app.pillion.core.sleepMs
 import app.pillion.core.xmax.PKG_GOOGLE_MAPS
+import app.pillion.core.xmax.PKG_SPOTIFY
 import app.pillion.core.xmax.PKG_WAZE
 import app.pillion.core.xmax.SpeedUnit
+import app.pillion.core.xmax.XmaxActionExecutor
+import app.pillion.core.xmax.XmaxActionOutcome
 import app.pillion.core.xmax.XmaxAppId
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxFeedbackKind
+import app.pillion.core.xmax.XmaxNowPlaying
+import app.pillion.core.xmax.XmaxPhoneBattery
 import app.pillion.core.xmax.buildVehicleSpeedPayload
 import app.pillion.core.xmax.defaultXmaxMenuItems
 import app.pillion.core.xmax.parseVehicleSpeed
@@ -21,6 +26,7 @@ import app.pillion.protocol.ServiceType
 import kotlin.concurrent.Volatile
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -68,10 +74,15 @@ class XmaxDashControllerTest {
     }
 
     @Test
-    fun doubleUpWithinWindowRestoresAnchorAndConfirmsInstalledApp() {
+    fun doubleUpWithinWindowRestoresAnchorAndExecutesActionOnce() {
         var clock = 1_000L
+        val executed = mutableListOf<XmaxAppId>()
         val controller = XmaxDashController(
             initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE)),
+            actionExecutor = XmaxActionExecutor { item, _ ->
+                executed += item.id
+                XmaxActionOutcome.Success(item.label.uppercase(), "Opening on phone")
+            },
             nowMs = { clock },
         )
 
@@ -87,18 +98,25 @@ class XmaxDashControllerTest {
         clock += 400L
         controller.onInboundFrame(frame(ServiceType.APP_MAP_ZOOM_IN_REQUEST))
         assertEquals(1, controller.state.value.selectedIndex)
+        assertEquals(listOf(XmaxAppId.WAZE), executed)
         val feedback = controller.state.value.activeFeedback
         assertNotNull(feedback)
         assertEquals(XmaxFeedbackKind.CONFIRMED, feedback.kind)
-        assertTrue(feedback.message.contains("Waze"))
-        assertTrue(feedback.message.contains("▲▲"))
+        assertEquals("WAZE", feedback.title)
+        assertTrue(feedback.subtitle.contains("Opening on phone"))
+        assertTrue(feedback.subtitle.contains("▲▲"))
     }
 
     @Test
-    fun doubleUpOnUninstalledAppShowsNotInstalledFeedback() {
+    fun doubleUpOnUninstalledAppShowsWarningAndSkipsExecutor() {
         var clock = 2_000L
+        var called = false
         val controller = XmaxDashController(
             initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS)), // Spotify not installed
+            actionExecutor = XmaxActionExecutor { _, _ ->
+                called = true
+                XmaxActionOutcome.Success("OK", "")
+            },
             nowMs = { clock },
         )
 
@@ -112,10 +130,42 @@ class XmaxDashControllerTest {
         controller.onUpPressed()
 
         assertEquals(2, controller.state.value.selectedIndex)
+        assertFalse(called, "actionExecutor must not run for uninstalled apps")
         val feedback = controller.state.value.activeFeedback
         assertNotNull(feedback)
-        assertEquals(XmaxFeedbackKind.NOT_INSTALLED, feedback.kind)
-        assertTrue(feedback.message.contains("Spotify"))
+        assertEquals(XmaxFeedbackKind.WARNING, feedback.kind)
+        assertEquals("NO APP", feedback.title)
+        assertTrue(feedback.subtitle.contains("Spotify"))
+    }
+
+    @Test
+    fun actionExecutorWarningAndExceptionProduceSafeWarningHeroFeedback() {
+        var clock = 3_000L
+        var shouldThrow = false
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_SPOTIFY)),
+            actionExecutor = XmaxActionExecutor { item, _ ->
+                if (shouldThrow) error("boom")
+                XmaxActionOutcome.Warning(item.label.uppercase(), "Unlock to open")
+            },
+            nowMs = { clock },
+        )
+
+        controller.confirmSelected(XmaxDashController.SOURCE_SELECT_49)
+        val warn = controller.state.value.activeFeedback
+        assertNotNull(warn)
+        assertEquals(XmaxFeedbackKind.WARNING, warn.kind)
+        assertEquals("GOOGLE MAPS", warn.title)
+        assertTrue(warn.subtitle.contains("Unlock to open"))
+        assertTrue(warn.subtitle.contains("SEL"))
+
+        shouldThrow = true
+        clock += 500L
+        controller.confirmSelected(XmaxDashController.SOURCE_DOUBLE_UP)
+        val err = controller.state.value.activeFeedback
+        assertNotNull(err)
+        assertEquals(XmaxFeedbackKind.WARNING, err.kind)
+        assertTrue(err.subtitle.contains("Action failed"))
     }
 
     @Test
@@ -172,8 +222,8 @@ class XmaxDashControllerTest {
         val feedback = controller.state.value.activeFeedback
         assertNotNull(feedback)
         assertEquals(XmaxFeedbackKind.CONFIRMED, feedback.kind)
-        assertTrue(feedback.message.contains("Waze"))
-        assertTrue(feedback.message.contains("SEL"))
+        assertEquals("WAZE", feedback.title)
+        assertTrue(feedback.subtitle.contains("SEL"))
 
         // Subsequent Up within 650 ms must navigate normally (not double-confirm).
         clock += 200L
@@ -202,7 +252,7 @@ class XmaxDashControllerTest {
             val feedback = controller.state.value.activeFeedback
             assertNotNull(feedback)
             assertEquals(XmaxFeedbackKind.DIAGNOSTIC, feedback.kind)
-            assertTrue(feedback.message.contains("svc=$svc"))
+            assertEquals("SVC $svc", feedback.title)
         }
     }
 
@@ -216,13 +266,43 @@ class XmaxDashControllerTest {
         )
 
         controller.confirmSelected(XmaxDashController.SOURCE_SELECT_49)
-        assertNotNull(controller.snapshot("14:30", now = 12_499L).activeFeedback)
-        assertNull(controller.snapshot("14:30", now = 12_500L).activeFeedback)
-        assertEquals("14:30", controller.snapshot("14:30", now = 12_500L).clockText)
+        assertNotNull(controller.snapshot(now = 12_499L).activeFeedback)
+        assertNull(controller.snapshot(now = 12_500L).activeFeedback)
     }
 
     @Test
-    fun vehicleSpeedParserHandlesKmhMphAndMalformedPayloads() {
+    fun batteryNowPlayingAndMediaAccessUpdateStateAndVersionCleanly() {
+        val controller = XmaxDashController(initialItems = defaultXmaxMenuItems(setOf(PKG_SPOTIFY)))
+        val v0 = controller.state.value.version
+
+        controller.updateBattery(XmaxPhoneBattery(percent = 120, isCharging = true))
+        val v1 = controller.state.value.version
+        assertEquals(XmaxPhoneBattery(100, true), controller.state.value.battery)
+        assertTrue(v1 > v0)
+
+        // Identical battery update is a no-op (does not churn JPEG cache)
+        controller.updateBattery(XmaxPhoneBattery(percent = 100, isCharging = true))
+        assertEquals(v1, controller.state.value.version)
+
+        controller.setMediaAccessGranted(true)
+        assertTrue(controller.state.value.mediaAccessGranted)
+        val v2 = controller.state.value.version
+        assertTrue(v2 > v1)
+
+        controller.updateNowPlaying(XmaxNowPlaying(title = "  Starboy  ", artist = "  The Weeknd ", isPlaying = true))
+        val np = controller.state.value.nowPlaying
+        assertNotNull(np)
+        assertEquals("Starboy", np.title)
+        assertEquals("The Weeknd", np.artist)
+        assertTrue(np.isPlaying)
+
+        // Blank track title clears Now Playing back to null
+        controller.updateNowPlaying(XmaxNowPlaying(title = "   ", artist = "Unknown", isPlaying = true))
+        assertNull(controller.state.value.nowPlaying)
+    }
+
+    @Test
+    fun vehicleSpeedParserHandlesKmhMphAndMalformedPayloadsSilently() {
         val kmh = parseVehicleSpeed(buildVehicleSpeedPayload(68, SpeedUnit.KMH))
         assertNotNull(kmh)
         assertEquals(68, kmh.value)
@@ -241,6 +321,7 @@ class XmaxDashControllerTest {
         val controller = XmaxDashController(initialItems = defaultXmaxMenuItems())
         controller.onInboundFrame(frame(ServiceType.MCU_VEHICLE_SPEED_UPDATE, buildVehicleSpeedPayload(82, SpeedUnit.KMH)))
         assertEquals(82, controller.state.value.speed?.value)
+        assertNull(controller.state.value.activeFeedback)
         // Malformed payload must not clobber last valid speed
         controller.onInboundFrame(frame(ServiceType.MCU_VEHICLE_SPEED_UPDATE, byteArrayOf(0)))
         assertEquals(82, controller.state.value.speed?.value)

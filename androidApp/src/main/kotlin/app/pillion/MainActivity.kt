@@ -17,14 +17,16 @@ import app.pillion.android.AndroidDashSetup
 import app.pillion.android.AndroidMirrorController
 import app.pillion.android.AndroidSettingsStore
 import app.pillion.android.AndroidWifiLink
+import app.pillion.android.AndroidXmaxActionExecutor
 import app.pillion.android.AdbPairingCoordinator
 import app.pillion.android.CaptureService
 import app.pillion.android.DiagnosticLogs
 import app.pillion.android.GitHubUpdateChecker
 import app.pillion.android.SdlMirrorController
+import app.pillion.android.XmaxBatteryMonitor
 import app.pillion.android.XmaxDashRenderer
-import app.pillion.android.XmaxDashScreenSource
 import app.pillion.android.XmaxInstalledAppsResolver
+import app.pillion.android.XmaxMediaSessionBridge
 import app.pillion.android.sdl.ProjectionHolder
 import app.pillion.android.sdl.SdlService
 import app.pillion.core.AppInfo
@@ -33,8 +35,11 @@ import app.pillion.core.MirrorSettings
 import app.pillion.core.CastMode
 import app.pillion.core.headunit.HeadUnitProfile
 import app.pillion.core.headunit.registerBuiltInHeadUnits
+import app.pillion.core.xmax.XmaxNowPlaying
+import app.pillion.core.xmax.XmaxPhoneBattery
 import app.pillion.ui.App
 import app.pillion.ui.XmaxPreviewFrame
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Owns the Android framework plumbing for a session: runtime permissions, the MediaProjection consent
@@ -47,6 +52,11 @@ class MainActivity : ComponentActivity() {
     private var pendingSdl = false // whether the in-flight projection grant is for the SDL/USB path
     private val settingsStore by lazy { AndroidSettingsStore(applicationContext) }
     private val wifiLink by lazy { AndroidWifiLink(applicationContext, ::requestWifiPermissions) }
+    private val xmaxMediaAccessGranted = MutableStateFlow(false)
+    private val xmaxPreviewBattery = MutableStateFlow<XmaxPhoneBattery?>(null)
+    private val xmaxPreviewNowPlaying = MutableStateFlow<XmaxNowPlaying?>(null)
+    private var previewBatteryMonitor: XmaxBatteryMonitor? = null
+    private var previewMediaBridge: XmaxMediaSessionBridge? = null
 
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -102,6 +112,18 @@ class MainActivity : ComponentActivity() {
             requestNotificationPermission = ::requestNotificationPermission,
         )
         val xmaxInstalledItems = XmaxInstalledAppsResolver.resolveItems(applicationContext)
+        xmaxMediaAccessGranted.value = XmaxMediaSessionBridge.isNotificationAccessGranted(applicationContext)
+        xmaxPreviewBattery.value = XmaxBatteryMonitor.readOnce(applicationContext)
+        val mediaBridge = XmaxMediaSessionBridge(
+            context = applicationContext,
+            onNowPlayingChanged = { xmaxPreviewNowPlaying.value = it },
+            onAccessChanged = { xmaxMediaAccessGranted.value = it },
+        )
+        previewMediaBridge = mediaBridge
+        val previewActionExecutor = AndroidXmaxActionExecutor(applicationContext, mediaBridge)
+        previewBatteryMonitor = XmaxBatteryMonitor(applicationContext) {
+            xmaxPreviewBattery.value = it
+        }
         setContent {
             App(
                 ::controllerFor, updateChecker, settingsStore, dashSetup,
@@ -112,17 +134,40 @@ class MainActivity : ComponentActivity() {
                 onStopXmaxDash = ::stopMirroring,
                 xmaxInstalledItems = xmaxInstalledItems,
                 xmaxLiveController = CaptureService.xmaxController,
+                xmaxMediaAccessGranted = xmaxMediaAccessGranted,
+                onOpenMediaAccessSettings = { XmaxMediaSessionBridge.openNotificationAccessSettings(this) },
+                xmaxPreviewBattery = xmaxPreviewBattery,
+                xmaxPreviewNowPlaying = xmaxPreviewNowPlaying,
+                xmaxPreviewActionExecutor = previewActionExecutor,
                 renderXmaxPreview = { dashState ->
                     val jpeg = XmaxDashRenderer.renderJpeg(dashState)
                     val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
                     XmaxPreviewFrame(image = bitmap.asImageBitmap(), jpegBytes = jpeg.size)
                 },
-                clockProvider = { XmaxDashScreenSource.currentClockText() },
                 castMode = CaptureService.mode,
                 onShareLogs = { DiagnosticLogs.share(this) },
                 wifiLink = wifiLink,
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        previewBatteryMonitor?.start()
+        previewMediaBridge?.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        xmaxMediaAccessGranted.value = XmaxMediaSessionBridge.isNotificationAccessGranted(applicationContext)
+        previewMediaBridge?.refresh()
+        CaptureService.refreshXmaxMediaAccess()
+    }
+
+    override fun onStop() {
+        previewBatteryMonitor?.stop()
+        previewMediaBridge?.stop()
+        super.onStop()
     }
 
     @Suppress("DEPRECATION")

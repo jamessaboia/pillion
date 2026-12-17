@@ -17,7 +17,8 @@ Applies to every screen rendered for the Yamaha XMAX 300 right-hand TFT (`480x23
 
 ## 2. Canvas Geometry & Safe Zones (`480x234`)
 - Design on a `480x234` virtual coordinate space and scale proportionally to negotiated `width x height`.
-- Keep `x = 0..30 px` as a pure dark gutter (`#090C10`) so the Yamaha cluster's native left-edge **▲ / ▼** overlay icons never obscure UI elements.
+- Keep `x = 0..50 px` (left **`50 px`**) as a pure dark gutter (`#090C10`) so the Yamaha cluster's native left-edge **▲ / ▼** overlay icons never obscure UI elements or card borders (verified physically on XMAX 300; `30 px` allowed arrows to overlap left card borders).
+- Keep `y = 188..234 px` (bottom **`46 px`**) as a pure dark safe zone (`#090C10`) because the Yamaha XMAX 300 CCU permanently draws its native **`CUR_ROAD_NAME_UPDATE (svc=3)`** bar (*"Estrada"*) over the bottom of the `480x234` canvas. Keep all rendered UI inside **`y <= 186 px`**.
 - Preserve **1:1 vertical natural mapping** with the physical handlebar arrows: stack navigable lists vertically so **Up (`51`)** moves focus physically up and **Down (`52`)** moves focus physically down.
 
 ## 3. Glanceability & Unmistakable Feedback (Gloves + Sunlight)
@@ -33,7 +34,7 @@ Applies to every screen rendered for the Yamaha XMAX 300 right-hand TFT (`480x23
 ## 5. HMI Review Gate (Completion Criterion)
 Before approving a UI mini-spec or finishing a renderer change, verify every item:
 1. Zero duplicated left-LCD gauges (no speed, clock, ODO, or fuel).
-2. All readable content starts at `x >= 32 px` (clear of the `30 px` ▲/▼ gutter).
+2. All readable content and card borders start at `x >= 52 px` (clear of the `50 px` ▲/▼ gutter) and end at `y <= 186 px` (clear of the `46 px` bottom `"Estrada"` overlay bar).
 3. Navigation direction matches physical ▲/▼ arrows vertically.
 4. Confirmations and state transitions are unmistakable at riding distance.
 5. Encoded `480x234` JPEG stays within the **≤ 5–6 KB** target (or any intentional tradeoff is stated).

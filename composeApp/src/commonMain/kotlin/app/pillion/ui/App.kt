@@ -28,9 +28,12 @@ import app.pillion.core.UpdateInfo
 import app.pillion.core.WifiLink
 import app.pillion.core.headunit.HeadUnitProfile
 import app.pillion.core.headunit.HeadUnitRegistry
+import app.pillion.core.xmax.XmaxActionExecutor
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDashState
 import app.pillion.core.xmax.XmaxMenuItem
+import app.pillion.core.xmax.XmaxNowPlaying
+import app.pillion.core.xmax.XmaxPhoneBattery
 import app.pillion.core.xmax.defaultXmaxMenuItems
 
 /** The public GitHub repository — shown in-app so anyone can read the source. */
@@ -54,8 +57,12 @@ fun App(
     onStopXmaxDash: (() -> Unit)? = null,
     xmaxInstalledItems: List<XmaxMenuItem> = defaultXmaxMenuItems(),
     xmaxLiveController: StateFlow<XmaxDashController?> = MutableStateFlow(null),
+    xmaxMediaAccessGranted: StateFlow<Boolean> = MutableStateFlow(false),
+    onOpenMediaAccessSettings: (() -> Unit)? = null,
+    xmaxPreviewBattery: StateFlow<XmaxPhoneBattery?> = MutableStateFlow(null),
+    xmaxPreviewNowPlaying: StateFlow<XmaxNowPlaying?> = MutableStateFlow(null),
+    xmaxPreviewActionExecutor: XmaxActionExecutor? = null,
     renderXmaxPreview: ((XmaxDashState) -> XmaxPreviewFrame)? = null,
-    clockProvider: () -> String = { "--:--" },
     castMode: StateFlow<CastMode> = MutableStateFlow(CastMode.NONE),
     onShareLogs: (() -> Unit)? = null,
     wifiLink: WifiLink? = null,
@@ -85,8 +92,24 @@ fun App(
         var showDashOnboarding by rememberSaveable { mutableStateOf(false) }
         var showXmaxPreview by rememberSaveable { mutableStateOf(false) }
         val liveXmaxController by xmaxLiveController.collectAsState()
-        val localPreviewController = remember(xmaxInstalledItems) {
-            XmaxDashController(initialItems = xmaxInstalledItems, isPreview = true)
+        val mediaAccessGranted by xmaxMediaAccessGranted.collectAsState()
+        val previewBattery by xmaxPreviewBattery.collectAsState()
+        val previewNowPlaying by xmaxPreviewNowPlaying.collectAsState()
+        val localPreviewController = remember(xmaxInstalledItems, xmaxPreviewActionExecutor) {
+            XmaxDashController(
+                initialItems = xmaxInstalledItems,
+                isPreview = true,
+                actionExecutor = xmaxPreviewActionExecutor ?: XmaxDashController.DEFAULT_ACTION_EXECUTOR,
+            )
+        }
+        LaunchedEffect(mediaAccessGranted, localPreviewController) {
+            localPreviewController.setMediaAccessGranted(mediaAccessGranted)
+        }
+        LaunchedEffect(previewBattery, localPreviewController) {
+            localPreviewController.updateBattery(previewBattery)
+        }
+        LaunchedEffect(previewNowPlaying, localPreviewController) {
+            localPreviewController.updateNowPlaying(previewNowPlaying)
         }
         var dashEnabled by remember { mutableStateOf(settingsStore?.dashEnabled() ?: false) }
         var dashResolution by remember { mutableStateOf(settingsStore?.dashResolution() ?: DashResolution.DEFAULT) }
@@ -117,8 +140,11 @@ fun App(
             XmaxPreviewScreen(
                 controller = liveXmaxController ?: localPreviewController,
                 isLiveSession = liveXmaxController != null,
+                mediaAccessGranted = mediaAccessGranted,
+                onOpenMediaAccessSettings = onOpenMediaAccessSettings,
+                realBattery = previewBattery,
+                realNowPlaying = previewNowPlaying,
                 renderPreview = renderXmaxPreview,
-                clockProvider = clockProvider,
                 onBack = { showXmaxPreview = false },
             )
         } else if (showDashOnboarding && dashSetup != null) {
@@ -196,6 +222,8 @@ fun App(
                 } else {
                     null
                 },
+                xmaxMediaAccessGranted = mediaAccessGranted,
+                onOpenMediaAccessSettings = onOpenMediaAccessSettings,
                 showDash = onStartDash != null && !profile.requiresUsb,
                 dashReady = dashEnabled,
                 onStartDash = {

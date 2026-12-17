@@ -22,12 +22,15 @@ Consult these exact paths instead of re-scanning the repo.
 2. **Frame Sources (`ScreenSource` interface):**
    - Contract (`latestFrame(): ByteArray?`, `resizeOutput(w, h)`): `composeApp/src/commonMain/kotlin/app/pillion/core/ScreenSource.kt`
    - Phone mirror (`CastMode.MIRROR`): `androidApp/src/main/kotlin/app/pillion/android/MediaProjectionScreenSource.kt` (`ImageReader` -> `Bitmap` -> JPEG quality 40)
-   - Dedicated XMAX Dash (`CastMode.XMAX_DASH` — SPEC-03, no `MediaProjection`, no ADB, screen-off resilient):
-     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashModel.kt` (launcher state, `XmaxMenuItem`, `parseVehicleSpeed` for `svc=65`)
-     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashController.kt` (thread-safe state machine consuming `MirrorEngine.onInboundFrame`: `51` Up + double-Up confirm, `52` Down, `49` Select confirm, `48`/`50`/`53`/`54` diagnostics, `65` speed)
+   - Dedicated XMAX Dash (`CastMode.XMAX_DASH` — SPEC-03 + SPEC-04, no `MediaProjection`, no ADB, screen-off resilient):
+     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashModel.kt` (launcher state, `XmaxMenuItem`, `XmaxPhoneBattery`, `XmaxNowPlaying`, `XmaxActionExecutor` seam, silent `parseVehicleSpeed` for `svc=65`)
+     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashController.kt` (thread-safe state machine consuming `MirrorEngine.onInboundFrame`: `51` Up + double-Up confirm, `52` Down, `49` Select confirm, `48`/`50`/`53`/`54` diagnostics, silent `65` speed; executes `XmaxActionExecutor` safely outside CAS updates)
      - `androidApp/src/main/kotlin/app/pillion/android/XmaxInstalledAppsResolver.kt` (detects Google Maps, Waze, Spotify via `PackageManager`)
-     - `androidApp/src/main/kotlin/app/pillion/android/XmaxDashRenderer.kt` (`480×234` high-contrast dark Canvas renderer & JPEG encoder with `30 px` safe left gutter)
-     - `androidApp/src/main/kotlin/app/pillion/android/XmaxDashScreenSource.kt` (dirty-check cached `ScreenSource` feeding `MirrorEngine`)
+     - `androidApp/src/main/kotlin/app/pillion/android/XmaxBatteryMonitor.kt` (sticky + live `ACTION_BATTERY_CHANGED` phone battery monitor)
+     - `androidApp/src/main/kotlin/app/pillion/android/XmaxMediaNotificationListener.kt` + `XmaxMediaSessionBridge.kt` (`NotificationListenerService` + `MediaSessionManager` bridge for live Spotify Now Playing metadata and screen-off Play/Pause)
+     - `androidApp/src/main/kotlin/app/pillion/android/AndroidXmaxActionExecutor.kt` (executes Spotify Play/Pause via `XmaxMediaSessionBridge` and launches Maps/Waze when unlocked, returning locked-phone warning safely when asleep)
+     - `androidApp/src/main/kotlin/app/pillion/android/XmaxDashRenderer.kt` (`480×234` Coolwalk high-contrast dark Canvas renderer & JPEG encoder at quality `42` targeting ≤ 5–6 KB/frame, verified `50 px` left + `46 px` bottom safe gutters, zero left-LCD duplication, BT+Battery status strip + Dynamic Hero Card + 3 vertical app cards)
+     - `androidApp/src/main/kotlin/app/pillion/android/XmaxDashScreenSource.kt` (dirty-check cached `ScreenSource` keyed by `(version, hasFeedback, width, height)` feeding `MirrorEngine`)
    - Dedicated screen-off dash (`CastMode.DASH`, upstream ADB virtual display):
      - `androidApp/src/main/kotlin/app/pillion/android/DashModeScreenSource.kt` (switches between status card and virtual display stream)
      - `androidApp/src/main/kotlin/app/pillion/android/StatusScreenSource.kt` (Canvas-rendered `"Please lock the phone"` JPEG — useful reference for custom `ScreenSource` rendering)
