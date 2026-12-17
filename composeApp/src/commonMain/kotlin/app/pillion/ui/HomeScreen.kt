@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,10 @@ internal fun HomeScreen(
     onStart: () -> Unit,
     onStop: () -> Unit,
     castMode: CastMode = CastMode.NONE,
+    showXmaxDash: Boolean = false,
+    onStartXmaxDash: () -> Unit = {},
+    onStopXmaxDash: () -> Unit = {},
+    onOpenXmaxPreview: (() -> Unit)? = null,
     showDash: Boolean = false,
     dashReady: Boolean = false,
     onStartDash: () -> Unit = {},
@@ -94,7 +99,42 @@ internal fun HomeScreen(
                 }
             }
         }
-        PrimaryButton(state, onStart, onStop, castMode, CastMode.MIRROR, "Mirror screen", standalone = !showDash)
+        if (showXmaxDash) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrimaryButton(
+                    state = state,
+                    onStart = onStartXmaxDash,
+                    onStop = onStopXmaxDash,
+                    castMode = castMode,
+                    buttonMode = CastMode.XMAX_DASH,
+                    label = "XMAX Dash",
+                    modifier = Modifier.weight(1f),
+                )
+                if (onOpenXmaxPreview != null) {
+                    FilledTonalButton(
+                        onClick = onOpenXmaxPreview,
+                        modifier = Modifier.height(52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Text("Preview", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        PrimaryButton(
+            state,
+            onStart,
+            onStop,
+            castMode,
+            CastMode.MIRROR,
+            "Mirror screen",
+            standalone = !showDash && !showXmaxDash,
+        )
         if (showDash) {
             Spacer(Modifier.height(10.dp))
             Text(if (dashReady) "Virtual Display" else "Set up Virtual Display in Settings", style = MaterialTheme.typography.bodySmall)
@@ -285,12 +325,13 @@ private fun PrimaryButton(
     label: String,
     available: Boolean = true,
     standalone: Boolean = false,
+    modifier: Modifier = Modifier.fillMaxWidth(),
 ) {
     val active = if (standalone) state is MirrorState.Connecting || state is MirrorState.Streaming || state is MirrorState.Broadcasting else castMode == buttonMode
     Button(
         onClick = if (active) onStop else onStart,
         enabled = active || (available && castMode == CastMode.NONE),
-        modifier = Modifier.fillMaxWidth().height(56.dp),
+        modifier = modifier.height(52.dp),
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (active) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,

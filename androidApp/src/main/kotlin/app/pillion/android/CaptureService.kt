@@ -20,9 +20,11 @@ import app.pillion.core.DashMarginColor
 import app.pillion.core.DashDpi
 import app.pillion.core.DashResolution
 import app.pillion.core.MirrorEngine
+import app.pillion.core.NaviFrameView
 import app.pillion.core.ScreenSource
 import app.pillion.core.MirrorState
 import app.pillion.core.CastMode
+import app.pillion.core.xmax.XmaxDashController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,16 +69,30 @@ class CaptureService : Service() {
             return START_NOT_STICKY
         }
         ownsSession = true
-        dashEnabled = intent?.getBooleanExtra(EXTRA_DASH_ENABLED, false) ?: false
-        _mode.value = if (dashEnabled) CastMode.DASH else CastMode.MIRROR
+        val xmaxDashEnabled = intent?.getBooleanExtra(EXTRA_XMAX_DASH_ENABLED, false) ?: false
+        dashEnabled = !xmaxDashEnabled && (intent?.getBooleanExtra(EXTRA_DASH_ENABLED, false) ?: false)
+        _mode.value = when {
+            xmaxDashEnabled -> CastMode.XMAX_DASH
+            dashEnabled -> CastMode.DASH
+            else -> CastMode.MIRROR
+        }
         acquireWakeLock()
         _state.value = MirrorState.Connecting
         val quality = intent?.getIntExtra(EXTRA_QUALITY, 40) ?: 40
         val fps = intent?.getIntExtra(EXTRA_MAX_FPS, 15) ?: 15
-        if (dashEnabled) startDashSession(quality, fps, dashResolutionFrom(intent), intent?.getStringExtra(EXTRA_DASH_COMPONENT), DashDpi.snap(intent?.getIntExtra(EXTRA_DASH_DPI, DashDpi.DEFAULT) ?: DashDpi.DEFAULT),
-            DashMargins.clamped(intent?.getIntExtra(EXTRA_MARGIN_LEFT, 0) ?: 0, intent?.getIntExtra(EXTRA_MARGIN_BOTTOM, 0) ?: 0),
-            DashMarginColor.fromName(intent?.getStringExtra(EXTRA_MARGIN_COLOR)))
-        else startMirrorSession(quality, fps)
+        when {
+            xmaxDashEnabled -> startXmaxDashSession(fps)
+            dashEnabled -> startDashSession(
+                quality,
+                fps,
+                dashResolutionFrom(intent),
+                intent?.getStringExtra(EXTRA_DASH_COMPONENT),
+                DashDpi.snap(intent?.getIntExtra(EXTRA_DASH_DPI, DashDpi.DEFAULT) ?: DashDpi.DEFAULT),
+                DashMargins.clamped(intent?.getIntExtra(EXTRA_MARGIN_LEFT, 0) ?: 0, intent?.getIntExtra(EXTRA_MARGIN_BOTTOM, 0) ?: 0),
+                DashMarginColor.fromName(intent?.getStringExtra(EXTRA_MARGIN_COLOR)),
+            )
+            else -> startMirrorSession(quality, fps)
+        }
         return START_NOT_STICKY
     }
 
@@ -248,16 +264,46 @@ class CaptureService : Service() {
     }
 
 
+    private fun startXmaxDashSession(fps: Int) {
+        try {
+            startForegroundTyped(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } catch (t: Throwable) {
+            fail("XMAX Dash foreground service unavailable")
+            return
+        }
+        val items = XmaxInstalledAppsResolver.resolveItems(this)
+        val controller = XmaxDashController(initialItems = items, isPreview = false)
+        _xmaxController.value = controller
+        val source = XmaxDashScreenSource(
+            controller = controller,
+            jpegQuality = XmaxDashRenderer.DEFAULT_JPEG_QUALITY,
+        )
+        runEngine(
+            screen = source,
+            maxFps = fps,
+            retryInitialConnection = true,
+            onInboundFrame = controller::onInboundFrame,
+        )
+    }
+
     private fun runEngine(
         screen: ScreenSource,
         maxFps: Int,
         retryInitialConnection: Boolean = false,
+        onInboundFrame: (NaviFrameView) -> Unit = {},
     ) {
-        val mirror = MirrorEngine(RfcommByteChannel(), screen, maxFps, retryInitialConnection = retryInitialConnection)
+        val mirror = MirrorEngine(
+            channel = RfcommByteChannel(),
+            screen = screen,
+            maxFps = maxFps,
+            retryInitialConnection = retryInitialConnection,
+            onInboundFrame = onInboundFrame,
+        )
         engine = mirror
         scope.launch {
             mirror.state.collect { state ->
                 _state.value = state
+                _xmaxController.value?.setLinkConnected(state is MirrorState.Streaming)
                 when (state) {
                     is MirrorState.Streaming -> updateNotification("Streaming — ${state.kbPerFrame} KB/frame")
                     is MirrorState.Error -> { updateNotification(state.message); stopSelf() }
@@ -321,6 +367,7 @@ class CaptureService : Service() {
                     }
                 }
             } finally {
+                _xmaxController.value = null
                 _state.value = MirrorState.Idle
                 _mode.value = CastMode.NONE
             }
@@ -392,6 +439,8 @@ class CaptureService : Service() {
         const val EXTRA_MAX_FPS = "maxFps"
         /** When true, the session switches to the dedicated dash display whenever the phone is locked. */
         const val EXTRA_DASH_ENABLED = "dashEnabled"
+        /** When true, runs the in-process XMAX Dash launcher without MediaProjection or ADB. */
+        const val EXTRA_XMAX_DASH_ENABLED = "xmaxDashEnabled"
         const val EXTRA_DASH_COMPONENT = "dashComponent"
         const val EXTRA_DASH_DPI = "dashDpi"
         const val EXTRA_MARGIN_LEFT = "marginLeft"
@@ -408,5 +457,7 @@ class CaptureService : Service() {
         val state: StateFlow<MirrorState> = _state.asStateFlow()
         private val _mode = MutableStateFlow(CastMode.NONE)
         val mode: StateFlow<CastMode> = _mode.asStateFlow()
+        private val _xmaxController = MutableStateFlow<XmaxDashController?>(null)
+        val xmaxController: StateFlow<XmaxDashController?> = _xmaxController.asStateFlow()
     }
 }

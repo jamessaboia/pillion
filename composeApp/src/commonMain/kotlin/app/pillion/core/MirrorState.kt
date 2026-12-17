@@ -15,4 +15,4 @@ sealed interface MirrorState {
 }
 
 /** Owner of the Android NaviLite casting session. */
-enum class CastMode { NONE, MIRROR, DASH }
+enum class CastMode { NONE, MIRROR, DASH, XMAX_DASH }

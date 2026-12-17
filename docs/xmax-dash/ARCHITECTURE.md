@@ -15,13 +15,20 @@ Consult these exact paths instead of re-scanning the repo.
 
 ### 1. Outbound Frame Pipeline (App -> XMAX TFT)
 1. **UI & Service Lifecycle:**
-   - Entry & permissions: `androidApp/src/main/kotlin/app/pillion/MainActivity.kt`
-   - Foreground service & session runner: `androidApp/src/main/kotlin/app/pillion/android/CaptureService.kt` (`onStartCommand`, `startDashSession`, `runEngine`)
+   - Entry & permissions: `androidApp/src/main/kotlin/app/pillion/MainActivity.kt` (`startMirroring`, `startDash`, `startXmaxDash`)
+   - Foreground service & session runner: `androidApp/src/main/kotlin/app/pillion/android/CaptureService.kt` (`onStartCommand`, `startDashSession`, `startXmaxDashSession`, `runEngine`, `xmaxController`)
    - Controller bridge to Compose UI: `androidApp/src/main/kotlin/app/pillion/android/AndroidMirrorController.kt`
+   - Shared phone UI & XMAX preview: `composeApp/src/commonMain/kotlin/app/pillion/ui/App.kt`, `HomeScreen.kt`, `XmaxPreviewScreen.kt`
 2. **Frame Sources (`ScreenSource` interface):**
    - Contract (`latestFrame(): ByteArray?`, `resizeOutput(w, h)`): `composeApp/src/commonMain/kotlin/app/pillion/core/ScreenSource.kt`
    - Phone mirror (`CastMode.MIRROR`): `androidApp/src/main/kotlin/app/pillion/android/MediaProjectionScreenSource.kt` (`ImageReader` -> `Bitmap` -> JPEG quality 40)
-   - Dedicated screen-off dash (`CastMode.DASH`):
+   - Dedicated XMAX Dash (`CastMode.XMAX_DASH` — SPEC-03, no `MediaProjection`, no ADB, screen-off resilient):
+     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashModel.kt` (launcher state, `XmaxMenuItem`, `parseVehicleSpeed` for `svc=65`)
+     - `composeApp/src/commonMain/kotlin/app/pillion/core/xmax/XmaxDashController.kt` (thread-safe state machine consuming `MirrorEngine.onInboundFrame`: `51` Up + double-Up confirm, `52` Down, `49` Select confirm, `48`/`50`/`53`/`54` diagnostics, `65` speed)
+     - `androidApp/src/main/kotlin/app/pillion/android/XmaxInstalledAppsResolver.kt` (detects Google Maps, Waze, Spotify via `PackageManager`)
+     - `androidApp/src/main/kotlin/app/pillion/android/XmaxDashRenderer.kt` (`480×234` high-contrast dark Canvas renderer & JPEG encoder with `30 px` safe left gutter)
+     - `androidApp/src/main/kotlin/app/pillion/android/XmaxDashScreenSource.kt` (dirty-check cached `ScreenSource` feeding `MirrorEngine`)
+   - Dedicated screen-off dash (`CastMode.DASH`, upstream ADB virtual display):
      - `androidApp/src/main/kotlin/app/pillion/android/DashModeScreenSource.kt` (switches between status card and virtual display stream)
      - `androidApp/src/main/kotlin/app/pillion/android/StatusScreenSource.kt` (Canvas-rendered `"Please lock the phone"` JPEG — useful reference for custom `ScreenSource` rendering)
      - `androidApp/src/main/kotlin/app/pillion/android/DashStreamScreenSource.kt` (reads `[4B BE len][JPEG]` from `127.0.0.1:28115`, gated by `composeApp/src/commonMain/kotlin/app/pillion/core/DashFrameGate.kt`)
@@ -46,7 +53,7 @@ Consult these exact paths instead of re-scanning the repo.
    - **Formatter:** `formatInboundFrame(frame, maxPayloadBytes = 64)` (`FrameReader.kt`) formats single-line `svc=<id>(<name>) ft=<ft> pdt=<pdt> len=<n> hex=<...>` entries.
    - **Handshake logging:** `Handshake.awaitService()` (`composeApp/src/commonMain/kotlin/app/pillion/core/Handshake.kt`) logs skipped frames with `Logger.d("dash-in(handshake): ...")` and invokes optional `onSkippedFrame` safely via `runCatching`.
    - **Streaming dispatch & protocol replies (SPEC-01 + SPEC-02):** `MirrorEngine.streamLoop()` (`composeApp/src/commonMain/kotlin/app/pillion/core/MirrorEngine.kt`) routes `ServiceType.IMAGE_ACK` (`80`) to `incomingFrames` inside the `receiver` coroutine; every other `serviceType` is logged via `Logger.d("dash-in: ...")`, evaluated by session-scoped `DashControlResponder` (enqueueing `MAP_ZOOM_LEVEL_UPDATE (14)` on `51`/`52` and `NAV_STATUS`/`GPS`/`APP_SETTING`/`ZOOM` refresh on `55` `contentType=1` into bounded `outboundControl`), and forwarded to optional `MirrorEngine(onInboundFrame = ...)` inside `runCatching`. The sole writer coroutine in `streamLoop()` drains `outboundControl` (logging `Logger.d("dash-out: ...")`) between image cycles and immediately during screen silence (`screen.latestFrame() == null`) so RFCOMM writes never interleave or deadlock.
-   - **Upward propagation:** `MirrorEngine.onInboundFrame` is ready as the clean seam for the future Handlebar Input Controller; only `MirrorEngine.state: StateFlow<MirrorState>` is currently wired up to `CaptureService` -> `AndroidMirrorController` -> `App.kt`.
+   - **Upward propagation:** In `CastMode.XMAX_DASH`, `CaptureService.startXmaxDashSession()` wires `MirrorEngine(onInboundFrame = controller::onInboundFrame)` into `XmaxDashController` and exposes `CaptureService.xmaxController` alongside `MirrorEngine.state` to `App.kt` / `XmaxPreviewScreen.kt`.
 3. **SDL Reference Only (Not XMAX):**
    - `androidApp/src/main/kotlin/app/pillion/android/sdl/SdlService.kt` and `BikeInputBridge.kt` handle handlebar inputs for Motorize/USB bikes (Tracer), not NaviLite/XMAX.
 

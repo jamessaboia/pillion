@@ -3,6 +3,7 @@ package app.pillion
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
 import android.os.Build
@@ -10,6 +11,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.graphics.asImageBitmap
 import app.pillion.android.AndroidDashAppCatalog
 import app.pillion.android.AndroidDashSetup
 import app.pillion.android.AndroidMirrorController
@@ -20,6 +22,9 @@ import app.pillion.android.CaptureService
 import app.pillion.android.DiagnosticLogs
 import app.pillion.android.GitHubUpdateChecker
 import app.pillion.android.SdlMirrorController
+import app.pillion.android.XmaxDashRenderer
+import app.pillion.android.XmaxDashScreenSource
+import app.pillion.android.XmaxInstalledAppsResolver
 import app.pillion.android.sdl.ProjectionHolder
 import app.pillion.android.sdl.SdlService
 import app.pillion.core.AppInfo
@@ -29,6 +34,7 @@ import app.pillion.core.CastMode
 import app.pillion.core.headunit.HeadUnitProfile
 import app.pillion.core.headunit.registerBuiltInHeadUnits
 import app.pillion.ui.App
+import app.pillion.ui.XmaxPreviewFrame
 
 /**
  * Owns the Android framework plumbing for a session: runtime permissions, the MediaProjection consent
@@ -95,12 +101,23 @@ class MainActivity : ComponentActivity() {
             context = applicationContext,
             requestNotificationPermission = ::requestNotificationPermission,
         )
+        val xmaxInstalledItems = XmaxInstalledAppsResolver.resolveItems(applicationContext)
         setContent {
             App(
                 ::controllerFor, updateChecker, settingsStore, dashSetup,
                 dashAppCatalog = AndroidDashAppCatalog(applicationContext),
                 onStartDash = ::startDash,
                 onStopDash = ::stopMirroring,
+                onStartXmaxDash = ::startXmaxDash,
+                onStopXmaxDash = ::stopMirroring,
+                xmaxInstalledItems = xmaxInstalledItems,
+                xmaxLiveController = CaptureService.xmaxController,
+                renderXmaxPreview = { dashState ->
+                    val jpeg = XmaxDashRenderer.renderJpeg(dashState)
+                    val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+                    XmaxPreviewFrame(image = bitmap.asImageBitmap(), jpegBytes = jpeg.size)
+                },
+                clockProvider = { XmaxDashScreenSource.currentClockText() },
                 castMode = CaptureService.mode,
                 onShareLogs = { DiagnosticLogs.share(this) },
                 wifiLink = wifiLink,
@@ -144,6 +161,31 @@ class MainActivity : ComponentActivity() {
     private fun requestProjection() {
         val mpm = getSystemService(MediaProjectionManager::class.java)
         projectionLauncher.launch(mpm.createScreenCaptureIntent())
+    }
+
+    private val xmaxPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { granted ->
+        if (granted.values.all { it }) launchXmaxDashService(pendingSettings)
+    }
+
+    private fun startXmaxDash(settings: MirrorSettings) {
+        if (CaptureService.mode.value != CastMode.NONE) return
+        pendingSettings = settings
+        val missing = requiredPermissions().filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) launchXmaxDashService(settings)
+        else xmaxPermissionLauncher.launch(missing.toTypedArray())
+    }
+
+    private fun launchXmaxDashService(settings: MirrorSettings) {
+        val intent = Intent(this, CaptureService::class.java)
+            .putExtra(CaptureService.EXTRA_XMAX_DASH_ENABLED, true)
+            .putExtra(CaptureService.EXTRA_QUALITY, settings.quality)
+            .putExtra(CaptureService.EXTRA_MAX_FPS, settings.maxFps)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+        else startService(intent)
     }
 
     private val dashPermissionLauncher = registerForActivityResult(

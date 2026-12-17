@@ -32,19 +32,22 @@ Record only real observations gathered from testing with the bike and phone.
 - **Note on media:** The XMAX 300 TFT has a native Music option outside navigation (untested with Spotify so far).
 
 ## Performance, Visuals, and Stability
-- **Dash legibility:** [to be filled from rider observation]
+- **Dash legibility & HMI ergonomics (SPEC-03 field test 2026-12-17):**
+  - High-contrast dark theme (`480×234`), launcher cards (Google Maps / Waze / Spotify), and installed-status badges (`READY` vs `NO APP`) were clearly legible and well-received on the bike TFT.
+  - **Dual-screen redundancy (XMAX 300):** The XMAX 300 already displays Speedometer, ODO, Fuel, and Clock permanently on its **left LCD**. Showing Speed and Clock again on the right TFT is redundant; the TFT should reserve that area for phone-exclusive data (phone battery %, Now Playing / Spotify, active confirmation/route state).
+  - **Confirmation visibility:** The `22 px` bottom toast strip was too subtle at riding distance; riders didn't notice the `DOUBLE_UP` confirmation banner even though it fired cleanly 4/4 times. Confirmation feedback needs a prominent card/panel state change.
 - **FPS and latency:**
   - Clean/simple frames (~3–4 KB JPEG): **13–16 fps**, average ACK **31–70 ms** (max ~80–224 ms).
   - Black/dimmed screen frames (~1 KB JPEG right before lock): **14–15 fps**, average ACK **21–40 ms**.
+  - SPEC-03 `XmaxDashRenderer` (JPEG quality `55`, `9.3–10 KB/frame`): **9–11 fps**, average ACK **95–125 ms** (brief dip to 5–7 fps during screen-off transition, recovering immediately to 9–10 fps). Simplifying borders and tuning JPEG quality to ~40–45 should recover ~13–15 fps.
   - Detailed/complex screen frames (~12 KB JPEG, Google Maps): **7–10 fps**, average ACK **90–140 ms** (max spikes ~200–382 ms).
-  - Takeaway: a minimalist, dark high-contrast dedicated dashboard keeping JPEGs around 3–5 KB will run ~2x smoother than mirroring a dense phone screen.
-- **Lock screen and background (CONFIRMED 2026-12-17 in Mirror Mode):**
-  - In `CastMode.MIRROR` (`MediaProjection`), when the Samsung S23 (Android 16) screen times out and locks, frames drop to `1 KB` (black), then Android revokes `MediaProjection` (`screen: projection stopped` -> `capture released (projection_stopped)`), causing `CaptureService` to stop `MirrorEngine` and drop Bluetooth (`ACL_DISCONNECTED`).
-  - The XMAX TFT displays **"Erro de conexão"** with Bluetooth, Maps, and a **locked-phone icon**.
-  - **Architectural takeaway:** Custom dashboard rendering (`ScreenSource` without `MediaProjection`) or `DashServer` (`CastMode.DASH`) is essential for screen-off pocket riding; in Mirror mode, screen wake-lock is required if the phone screen is left unattended.
+- **Lock screen and background:**
+  - **Mirror Mode (`CastMode.MIRROR`, 2026-12-17):** Android 16 revokes `MediaProjection` when the Samsung S23 screen locks, dropping BT and showing **"Erro de conexão"** with a locked-phone icon.
+  - **XMAX Dash Mode (`CastMode.XMAX_DASH`, CONFIRMED 2026-12-17):** Ran continuously for **>2 minutes** (`11:20:24`–`11:22:28`) **with the phone screen completely turned off/locked** — zero disconnects, zero `IMAGE_ACK_TIMEOUT`s, zero RFCOMM errors. Confirms `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE` + `PARTIAL_WAKE_LOCK` + in-process `ScreenSource` solves pocket-riding battery saving on Android 16.
 - **Battery and thermal behavior:** [not yet tested in ride]
 - **Bluetooth conflicts:** Handshake, JPEG streaming, and serialized `dash-out:` control replies remained completely stable across 4 sessions (even with a Garmin Forerunner 55 connecting/disconnecting on BT concurrently at `10:18:24` / `10:20:18`).
 
 ## Test Log
 - **2026-12-16 (SPEC-01):** First real test on Yamaha XMAX 300 2026 (`006-B3952-03`, `480x234`). Handshake succeeded cleanly. Confirmed steady ~1 Hz `MCU_VEHICLE_SPEED_UPDATE (65)`, `APP_START/STOP_CONTENT_UPDATE_REQUEST (55/56)` on entering/leaving nav view, and one `APP_MAP_ZOOM_OUT_REQUEST (52)`. No raw Up/Down/Select/Back keycodes exist on NaviLite; cluster firmware mediates commands via its own menu/state.
 - **2026-12-17 (SPEC-02):** Verified `DashControlResponder` + `XMAX_PROBE` on Yamaha XMAX 300 2026. **18/18** consecutive Up (`51`) and Down (`52`) clicks reliably arrived and received `svc=14` replies in 1–132 ms (TFT arrows turned blue on every press). `svc=55` refreshed state 9/9 times with zero RFCOMM errors. `XMAX_PROBE` (`NAV_STATUS=1`, `HOME=1`, `OFFICE=1`) unlocked the cluster Select menu ("Parar navegação", "Ir para casa", "Ir para o trabalho"). Also confirmed Android 16 revokes `MediaProjection` when the phone screen locks in Mirror mode, dropping BT and showing the locked-phone connection error on the TFT.
+- **2026-12-17 (SPEC-03):** Verified `CastMode.XMAX_DASH` on Yamaha XMAX 300 2026 (`11:20:24`–`11:22:28`, >2 min continuous). **Screen-off pocket streaming 100% confirmed** (zero drops/timeouts after Samsung S23 screen locked). `svc=65` raw payload confirmed (`ft=3 pdt=1 len=3 hex=00 00 00`, parsed `0 km/h`). Installed-app detection accurately marked Google Maps & Spotify `READY` and Waze `NO APP`. Handlebar Up (`51`) / Down (`52`) navigation worked smoothly; **`DOUBLE_UP (51+51)` fired 4/4 times** (`137–240 ms` gap — 3× `GOOGLE_MAPS`, 1× `WAZE`), though the `22 px` bottom confirmation bar was too subtle visually. Native Select menu was opened/closed 6× (`56 -> 55`), without confirming "Parar navegação" (`49` still pending). Frames averaged `9–10 KB` (`9–11 fps`, `95–125 ms` ACK). UX review noted Speed + Clock on the right TFT duplicate the XMAX left LCD and should be replaced by phone-exclusive info (battery %, Now Playing / big confirmation panel).

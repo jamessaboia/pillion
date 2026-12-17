@@ -28,6 +28,10 @@ import app.pillion.core.UpdateInfo
 import app.pillion.core.WifiLink
 import app.pillion.core.headunit.HeadUnitProfile
 import app.pillion.core.headunit.HeadUnitRegistry
+import app.pillion.core.xmax.XmaxDashController
+import app.pillion.core.xmax.XmaxDashState
+import app.pillion.core.xmax.XmaxMenuItem
+import app.pillion.core.xmax.defaultXmaxMenuItems
 
 /** The public GitHub repository — shown in-app so anyone can read the source. */
 const val REPO_URL = "https://github.com/alexandrevega/pillion"
@@ -46,6 +50,12 @@ fun App(
     dashAppCatalog: DashAppCatalog? = null,
     onStartDash: ((MirrorSettings) -> Unit)? = null,
     onStopDash: (() -> Unit)? = null,
+    onStartXmaxDash: ((MirrorSettings) -> Unit)? = null,
+    onStopXmaxDash: (() -> Unit)? = null,
+    xmaxInstalledItems: List<XmaxMenuItem> = defaultXmaxMenuItems(),
+    xmaxLiveController: StateFlow<XmaxDashController?> = MutableStateFlow(null),
+    renderXmaxPreview: ((XmaxDashState) -> XmaxPreviewFrame)? = null,
+    clockProvider: () -> String = { "--:--" },
     castMode: StateFlow<CastMode> = MutableStateFlow(CastMode.NONE),
     onShareLogs: (() -> Unit)? = null,
     wifiLink: WifiLink? = null,
@@ -73,6 +83,11 @@ fun App(
         var maxFps by rememberSaveable { mutableStateOf(15) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
         var showDashOnboarding by rememberSaveable { mutableStateOf(false) }
+        var showXmaxPreview by rememberSaveable { mutableStateOf(false) }
+        val liveXmaxController by xmaxLiveController.collectAsState()
+        val localPreviewController = remember(xmaxInstalledItems) {
+            XmaxDashController(initialItems = xmaxInstalledItems, isPreview = true)
+        }
         var dashEnabled by remember { mutableStateOf(settingsStore?.dashEnabled() ?: false) }
         var dashResolution by remember { mutableStateOf(settingsStore?.dashResolution() ?: DashResolution.DEFAULT) }
         var dashDpi by remember { mutableStateOf(settingsStore?.dashDpi() ?: DashDpi.DEFAULT) }
@@ -90,11 +105,23 @@ fun App(
         val wifiStatus = wifiLink?.status?.collectAsState()?.value
 
         LaunchedEffect(updateChecker) { update = updateChecker?.newerThan(AppInfo.VERSION) }
-        BackHandler(enabled = showSettings || showDashOnboarding) {
-            if (showDashOnboarding) showDashOnboarding = false else showSettings = false
+        BackHandler(enabled = showSettings || showDashOnboarding || showXmaxPreview) {
+            when {
+                showXmaxPreview -> showXmaxPreview = false
+                showDashOnboarding -> showDashOnboarding = false
+                else -> showSettings = false
+            }
         }
 
-        if (showDashOnboarding && dashSetup != null) {
+        if (showXmaxPreview && renderXmaxPreview != null) {
+            XmaxPreviewScreen(
+                controller = liveXmaxController ?: localPreviewController,
+                isLiveSession = liveXmaxController != null,
+                renderPreview = renderXmaxPreview,
+                clockProvider = clockProvider,
+                onBack = { showXmaxPreview = false },
+            )
+        } else if (showDashOnboarding && dashSetup != null) {
             DashOnboarding(
                 dash = dashSetup,
                 onOptOut = {
@@ -158,6 +185,17 @@ fun App(
                 },
                 onStop = controller::stop,
                 castMode = activeMode,
+                showXmaxDash = onStartXmaxDash != null && !profile.requiresUsb,
+                onStartXmaxDash = {
+                    dashStartError = null
+                    onStartXmaxDash?.invoke(MirrorSettings(quality, maxFps, dashResolution))
+                },
+                onStopXmaxDash = { onStopXmaxDash?.invoke() },
+                onOpenXmaxPreview = if (renderXmaxPreview != null && !profile.requiresUsb) {
+                    { showXmaxPreview = true }
+                } else {
+                    null
+                },
                 showDash = onStartDash != null && !profile.requiresUsb,
                 dashReady = dashEnabled,
                 onStartDash = {
