@@ -1,6 +1,6 @@
 # SPEC-01 — Handlebar & Inbound Dash Event Logging
 
-- **Status:** Implemented (automated tests green; pending XMAX 300 field capture)
+- **Status:** Completed (automated tests green; verified on Yamaha XMAX 300 2026 — results recorded in `docs/xmax-dash/XMAX_NOTES.md`)
 - **Target bike:** Yamaha XMAX 300 (NaviLite over Bluetooth Classic RFCOMM)
 - **Scope modules:** `:composeApp` only (no `:androidApp`, `iosApp/`, or SDL changes)
 
