@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
@@ -32,6 +33,7 @@ class MirrorEngine(
     // VD can start before the bike is powered on; MediaProjection keeps fail-fast semantics.
     private val retryInitialConnection: Boolean = false,
     private val onInboundFrame: (NaviFrameView) -> Unit = {},
+    private val setupProfile: DashSetupProfile = DashSetupProfile.XMAX_PROBE,
 ) {
     private val _state = MutableStateFlow<MirrorState>(MirrorState.Idle)
     val state: StateFlow<MirrorState> = _state.asStateFlow()
@@ -130,7 +132,12 @@ class MirrorEngine(
             }
         }
         try {
-            Handshake(channel, reader, onSkippedFrame = onInboundFrame).perform()
+            Handshake(
+                channel = channel,
+                reader = reader,
+                setupProfile = setupProfile,
+                onSkippedFrame = onInboundFrame,
+            ).perform()
         } finally {
             watchdog.cancel()
         }
@@ -147,6 +154,11 @@ class MirrorEngine(
         // FrameReader.next() is blocking I/O: a coroutine timeout around it would not interrupt
         // the read. Keep a single dedicated reader and let the sender time out on its channel.
         val incomingFrames = Channel<NaviFrameView>(Channel.BUFFERED)
+        val outboundControl = Channel<OutboundControlFrame>(
+            capacity = CONTROL_QUEUE_CAPACITY,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+        val responder = DashControlResponder(setupProfile)
         val receiver = launch(ioDispatcher) {
             try {
                 while (running && isActive) {
@@ -155,6 +167,13 @@ class MirrorEngine(
                         incomingFrames.send(frame)
                     } else {
                         Logger.d("dash-in: ${formatInboundFrame(frame)}")
+                        runCatching { responder.onInboundFrame(frame) }
+                            .onSuccess { replies ->
+                                for (reply in replies) {
+                                    outboundControl.trySend(reply)
+                                }
+                            }
+                            .onFailure { Logger.e("dash-in: responder failed for svc=${frame.serviceType}", it) }
                         runCatching { onInboundFrame(frame) }
                             .onFailure { Logger.e("dash-in: observer failed for svc=${frame.serviceType}", it) }
                     }
@@ -163,6 +182,7 @@ class MirrorEngine(
                 if (running) incomingFrames.close(t)
             } finally {
                 incomingFrames.close()
+                outboundControl.close()
             }
         }
         try {
@@ -178,19 +198,29 @@ class MirrorEngine(
         var ackMsMax = 0L
         var consecutiveTimeouts = 0
         while (running) {
+            drainOutboundControl(outboundControl)
             val jpeg = screen.latestFrame()
             if (jpeg == null) {
                 if (!waitedForFrame) {
                     Logger.d("session: waiting for first screen frame")
                     waitedForFrame = true
                 }
-                sleepMs(15)
+                awaitAndDrainOutboundControl(outboundControl, SILENT_SCREEN_POLL_MS)
                 continue
             }
             if (minIntervalMs > 0L) {
                 val wait = minIntervalMs - (nowMs() - lastSend)
-                if (wait > 0L) sleepMs(wait)
+                if (wait > 0L) {
+                    val deadline = nowMs() + wait
+                    while (running) {
+                        val remaining = deadline - nowMs()
+                        if (remaining <= 0L) break
+                        awaitAndDrainOutboundControl(outboundControl, remaining)
+                    }
+                    if (!running) break
+                }
             }
+            drainOutboundControl(outboundControl)
             val sentAt = nowMs()
             lastSend = sentAt
             val sentSeq = seq and 0xffff
@@ -235,7 +265,42 @@ class MirrorEngine(
             runCatching { channel.close() }
             receiver.cancel()
             incomingFrames.cancel()
+            outboundControl.cancel()
         }
+    }
+
+    private fun drainOutboundControl(outboundControl: ReceiveChannel<OutboundControlFrame>) {
+        while (running) {
+            val frame = outboundControl.tryReceive().getOrNull() ?: break
+            sendControlFrame(frame)
+        }
+    }
+
+    private suspend fun awaitAndDrainOutboundControl(
+        outboundControl: ReceiveChannel<OutboundControlFrame>,
+        maxWaitMs: Long,
+    ) {
+        val result = withTimeoutOrNull(maxWaitMs) { outboundControl.receiveCatching() } ?: return
+        val frame = result.getOrNull()
+        if (frame != null) {
+            sendControlFrame(frame)
+            drainOutboundControl(outboundControl)
+        } else if (running) {
+            sleepMs(minOf(maxWaitMs, SILENT_SCREEN_POLL_MS))
+        }
+    }
+
+    private fun sendControlFrame(frame: OutboundControlFrame) {
+        val logView = NaviFrameView(
+            serviceType = frame.serviceType,
+            payload = frame.payload,
+            frameType = FRAME_TYPE_PHONE,
+            payloadDataType = frame.payloadDataType,
+        )
+        Logger.d("dash-out: ${formatInboundFrame(logView)}")
+        channel.write(
+            NaviLiteCodec.build(FRAME_TYPE_PHONE, frame.serviceType, frame.payloadDataType, frame.payload),
+        )
     }
 
     private fun sendImage(jpeg: ByteArray) {
@@ -253,6 +318,8 @@ class MirrorEngine(
         const val RECONNECT_DELAY_MS = 1500L
         const val HANDSHAKE_TIMEOUT_MS = 5000L
         const val ACK_TIMEOUT_MS = 2000L
+        const val SILENT_SCREEN_POLL_MS = 15L
+        const val CONTROL_QUEUE_CAPACITY = 64
     }
 }
 

@@ -29,8 +29,9 @@ Consult these exact paths instead of re-scanning the repo.
 3. **Protocol Framing, Handshake & Streaming Loop:**
    - Wire codec (`"nAl@"` header + CRC-32/MPEG-2): `composeApp/src/commonMain/kotlin/app/pillion/protocol/NaviLiteCodec.kt`, `Crc32Mpeg2.kt`, `Auth.kt`, `ServiceType.kt`
    - Display negotiation (`006-B3952*` -> `480×234`, default `480×240`): `composeApp/src/commonMain/kotlin/app/pillion/core/NaviLiteDisplay.kt`
-   - Handshake & static 11-frame `SETUP_BURST`: `composeApp/src/commonMain/kotlin/app/pillion/core/Handshake.kt`
-   - Stop-and-wait streaming loop (`sendImage` -> `awaitImageAck`, 2000ms timeout, 1500ms reconnect): `composeApp/src/commonMain/kotlin/app/pillion/core/MirrorEngine.kt`
+   - Handshake & profiled 11-frame `SETUP_BURST` (`DashSetupProfile.XMAX_PROBE` / `UPSTREAM_DEFAULT`): `composeApp/src/commonMain/kotlin/app/pillion/core/Handshake.kt`
+   - Control-frame responder & payload builders (`MAP_ZOOM_LEVEL_UPDATE`, `APP_START_CONTENT_UPDATE_REQUEST` state refresh, `setupBurst`): `composeApp/src/commonMain/kotlin/app/pillion/core/DashControlResponder.kt`
+   - Stop-and-wait streaming loop & single-writer outbound control queue (`sendImage` -> `awaitImageAck`, `outboundControl` drain, 2000ms timeout, 1500ms reconnect): `composeApp/src/commonMain/kotlin/app/pillion/core/MirrorEngine.kt`
 4. **Bluetooth RFCOMM Transport:**
    - Transport contract: `composeApp/src/commonMain/kotlin/app/pillion/core/ByteChannel.kt`
    - Android BT Classic SPP (`00007220-0000-1000-8000-00805F9B34FB`, matches bonded `YCCU*` / `*CCU*`): `androidApp/src/main/kotlin/app/pillion/android/RfcommByteChannel.kt` (`open`, `write`, `read`)
@@ -44,7 +45,7 @@ Consult these exact paths instead of re-scanning the repo.
    - **Protocol constants:** `ServiceType.kt` defines dash->phone IDs (`48`–`56`, `65`, `69`, `70`) plus `ServiceType.nameOf(serviceType)`.
    - **Formatter:** `formatInboundFrame(frame, maxPayloadBytes = 64)` (`FrameReader.kt`) formats single-line `svc=<id>(<name>) ft=<ft> pdt=<pdt> len=<n> hex=<...>` entries.
    - **Handshake logging:** `Handshake.awaitService()` (`composeApp/src/commonMain/kotlin/app/pillion/core/Handshake.kt`) logs skipped frames with `Logger.d("dash-in(handshake): ...")` and invokes optional `onSkippedFrame` safely via `runCatching`.
-   - **Streaming dispatch:** `MirrorEngine.streamLoop()` (`composeApp/src/commonMain/kotlin/app/pillion/core/MirrorEngine.kt`) routes `ServiceType.IMAGE_ACK` (`80`) to `incomingFrames` inside the `receiver` coroutine; every other `serviceType` is logged immediately via `Logger.d("dash-in: ...")` and forwarded to optional `MirrorEngine(onInboundFrame = ...)` inside `runCatching` (works even while `screen.latestFrame()` returns `null`).
+   - **Streaming dispatch & protocol replies (SPEC-01 + SPEC-02):** `MirrorEngine.streamLoop()` (`composeApp/src/commonMain/kotlin/app/pillion/core/MirrorEngine.kt`) routes `ServiceType.IMAGE_ACK` (`80`) to `incomingFrames` inside the `receiver` coroutine; every other `serviceType` is logged via `Logger.d("dash-in: ...")`, evaluated by session-scoped `DashControlResponder` (enqueueing `MAP_ZOOM_LEVEL_UPDATE (14)` on `51`/`52` and `NAV_STATUS`/`GPS`/`APP_SETTING`/`ZOOM` refresh on `55` `contentType=1` into bounded `outboundControl`), and forwarded to optional `MirrorEngine(onInboundFrame = ...)` inside `runCatching`. The sole writer coroutine in `streamLoop()` drains `outboundControl` (logging `Logger.d("dash-out: ...")`) between image cycles and immediately during screen silence (`screen.latestFrame() == null`) so RFCOMM writes never interleave or deadlock.
    - **Upward propagation:** `MirrorEngine.onInboundFrame` is ready as the clean seam for the future Handlebar Input Controller; only `MirrorEngine.state: StateFlow<MirrorState>` is currently wired up to `CaptureService` -> `AndroidMirrorController` -> `App.kt`.
 3. **SDL Reference Only (Not XMAX):**
    - `androidApp/src/main/kotlin/app/pillion/android/sdl/SdlService.kt` and `BikeInputBridge.kt` handle handlebar inputs for Motorize/USB bikes (Tracer), not NaviLite/XMAX.

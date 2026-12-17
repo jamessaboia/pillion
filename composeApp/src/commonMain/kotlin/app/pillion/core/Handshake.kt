@@ -14,6 +14,7 @@ import app.pillion.protocol.ServiceType
 class Handshake(
     private val channel: ByteChannel,
     private val reader: FrameReader,
+    private val setupProfile: DashSetupProfile = DashSetupProfile.XMAX_PROBE,
     private val onSkippedFrame: (NaviFrameView) -> Unit = {},
 ) {
     /** @return the dash image size resolved from the CCU part number (see [NaviLiteDisplay]). */
@@ -27,7 +28,9 @@ class Handshake(
         val partNumber = Auth.partNumber(secData.payload)
         Logger.d("handshake: SEC_DATA part=$partNumber")
         send(ServiceType.SEC_DATA_ACK, PDT_POINTER, Auth.secDataAckPayload(secData.payload))
-        for ((svc, pdt, payload) in SETUP_BURST) send(svc, pdt, payload)
+        for (frame in DashControlResponder.setupBurst(setupProfile)) {
+            send(frame.serviceType, frame.payloadDataType, frame.payload)
+        }
         Logger.d("handshake: setup burst sent, authenticated")
         return NaviLiteDisplay.forCcuPartNumber(partNumber)
     }
@@ -50,20 +53,5 @@ class Handshake(
     private companion object {
         // appVersion 1820 (0x071c) + extra
         val AUTH_REQUEST_PAYLOAD = byteArrayOf(0x1c, 0x07, 0, 1, 0, 0, 0, 0)
-
-        // The post-auth setup the dash expects before it renders images.
-        val SETUP_BURST: List<Triple<Int, Int, ByteArray>> = listOf(
-            Triple(ServiceType.NAV_STATUS, PDT_VALUE, byteArrayOf(0, 0)),
-            Triple(ServiceType.DAY_NIGHT, PDT_VALUE, byteArrayOf(1, 0)),
-            Triple(ServiceType.HOME, PDT_VALUE, byteArrayOf(0, 0)),
-            Triple(ServiceType.OFFICE, PDT_VALUE, byteArrayOf(0, 0)),
-            Triple(ServiceType.GPS, PDT_VALUE, byteArrayOf(1, 0)),
-            Triple(ServiceType.APP_SETTING, PDT_VALUE, byteArrayOf(0, 0)),
-            Triple(ServiceType.ZOOM, PDT_POINTER, byteArrayOf(0x07, 0x19, 0x06, 0x00, 0x30, 0x2e, 0x32, 0x20, 0x6d, 0x69)),
-            Triple(ServiceType.ROAD, PDT_POINTER, ByteArray(0)),
-            Triple(ServiceType.SPEED_LIMIT, PDT_POINTER, byteArrayOf(0, 0, 0, 0, 0x03, 0x6d, 0x70, 0x68)),
-            Triple(ServiceType.GPS, PDT_VALUE, byteArrayOf(1, 0)),
-            Triple(ServiceType.APP_SETTING, PDT_VALUE, byteArrayOf(1, 0)),
-        )
     }
 }

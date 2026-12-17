@@ -35,4 +35,5 @@ Load only the document matching the current branch:
 ## Communication & Mentorship
 
 - Communicate with the user in **Portuguese** (keep code identifiers and project docs in English unless requested otherwise).
+- **Product-level explanation (for every spec & delivery):** Whenever presenting a mini-spec or summarizing a completed implementation, include a brief, plain-language section explaining the goal and practical impact at the **product/rider level** — as if explaining to an end user of the app (what changes in practice on the bike and what does not yet change) — alongside the technical summary.
 - Pair engineering execution with brief, plain-language mentorship: explain the technical *why* behind the agentic practices applied in each step (context window budget, progressive disclosure, subagent delegation, spec boundaries, session resets, and model selection).
