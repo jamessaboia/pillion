@@ -10,6 +10,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import app.pillion.core.Logger
 import app.pillion.core.xmax.PKG_GOOGLE_MAPS
+import app.pillion.core.xmax.PKG_WAZE
 import app.pillion.core.xmax.RawNavNotification
 import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNavParser
@@ -33,8 +34,8 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
         synchronized(navLock) {
             navEntries.clear()
             for (sbn in current) {
-                if (sbn.packageName == PKG_GOOGLE_MAPS) {
-                    val parsed = parseGoogleMapsNotification(sbn)
+                if (sbn.packageName in NAV_PACKAGES) {
+                    val parsed = parseNavNotification(sbn)
                     if (parsed != null) navEntries[sbn.key] = parsed
                 }
             }
@@ -51,8 +52,8 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.packageName != PKG_GOOGLE_MAPS) return
-        val parsed = parseGoogleMapsNotification(sbn)
+        if (sbn == null || sbn.packageName !in NAV_PACKAGES) return
+        val parsed = parseNavNotification(sbn)
         synchronized(navLock) {
             if (parsed != null) {
                 navEntries[sbn.key] = parsed
@@ -64,7 +65,7 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.packageName != PKG_GOOGLE_MAPS) return
+        if (sbn == null || sbn.packageName !in NAV_PACKAGES) return
         synchronized(navLock) {
             if (navEntries.remove(sbn.key) != null) {
                 publishLatestLocked()
@@ -72,7 +73,7 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun parseGoogleMapsNotification(sbn: StatusBarNotification): XmaxNavGuidance? {
+    private fun parseNavNotification(sbn: StatusBarNotification): XmaxNavGuidance? {
         val notification = sbn.notification ?: return null
         val extras = notification.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
@@ -142,6 +143,7 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
     }
 
     companion object {
+        private val NAV_PACKAGES = setOf(PKG_GOOGLE_MAPS, PKG_WAZE)
         private val navLock = Any()
         private val navEntries = LinkedHashMap<String, XmaxNavGuidance>()
         @Volatile private var lastNavDiagSig: String? = null

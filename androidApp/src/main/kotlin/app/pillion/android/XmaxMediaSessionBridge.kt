@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -20,6 +21,7 @@ import app.pillion.core.i18n.AppStrings
 import app.pillion.core.xmax.PKG_SPOTIFY
 import app.pillion.core.xmax.XmaxActionOutcome
 import app.pillion.core.xmax.XmaxNowPlaying
+import java.io.ByteArrayOutputStream
 
 /**
  * Local Android [MediaSessionManager] bridge for live Spotify Now Playing metadata and
@@ -41,6 +43,9 @@ class XmaxMediaSessionBridge(
     private var activeControllers: List<MediaController> = emptyList()
     private val callbacks = LinkedHashMap<MediaController, MediaController.Callback>()
     private var lastEmitted: XmaxNowPlaying? = null
+    private var lastArtCacheKey: String? = null
+    private var lastArtGenId: Int = -1
+    private var lastArtBytes: ByteArray? = null
 
     private val sessionsChangedListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
         bindControllers(list.orEmpty())
@@ -117,12 +122,15 @@ class XmaxMediaSessionBridge(
                 // Optimistically publish the toggled playback state so the Hero card updates smoothly.
                 val artist = extractArtist(controller.metadata)
                 if (extractTitle(controller.metadata).isNotBlank()) {
+                    val preservedArt = synchronized(lock) { lastEmitted?.albumArtBytes }
+                        ?: extractAlbumArtBytes(controller.metadata, extractTitle(controller.metadata), artist)
                     emitIfChanged(
                         XmaxNowPlaying(
                             title = extractTitle(controller.metadata),
                             artist = artist,
                             isPlaying = !playing,
                             packageName = controller.packageName,
+                            albumArtBytes = preservedArt,
                         ),
                     )
                 }
@@ -272,7 +280,8 @@ class XmaxMediaSessionBridge(
             if (next == null) {
                 Logger.d("xmax-dash: media idle")
             } else {
-                Logger.d("xmax-dash: media pkg=${next.packageName} playing=${next.isPlaying} title=${next.title}")
+                val artBytes = next.albumArtBytes?.size ?: 0
+                Logger.d("xmax-dash: media pkg=${next.packageName} playing=${next.isPlaying} art=${artBytes}B title=${next.title}")
             }
             onNowPlayingChanged(next)
         }
@@ -289,12 +298,64 @@ class XmaxMediaSessionBridge(
     private fun toNowPlaying(controller: MediaController): XmaxNowPlaying? {
         val title = extractTitle(controller.metadata)
         if (title.isBlank()) return null
+        val artist = extractArtist(controller.metadata)
+        val artBytes = extractAlbumArtBytes(controller.metadata, title, artist)
         return XmaxNowPlaying(
             title = title,
-            artist = extractArtist(controller.metadata),
+            artist = artist,
             isPlaying = isControllerPlaying(controller),
             packageName = controller.packageName,
+            albumArtBytes = artBytes,
         )
+    }
+
+    private fun extractAlbumArtBytes(metadata: MediaMetadata?, title: String, artist: String): ByteArray? {
+        if (metadata == null) return null
+        val source = runCatching {
+            metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        }.getOrNull() ?: return null
+        if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
+
+        val trackKey = "$title|$artist"
+        val genId = source.generationId
+        synchronized(lock) {
+            if (lastArtCacheKey == trackKey && lastArtGenId == genId && lastArtBytes != null) {
+                return lastArtBytes
+            }
+        }
+
+        val encoded = runCatching { encodeSquareThumbnail(source) }.getOrNull() ?: return null
+        synchronized(lock) {
+            lastArtCacheKey = trackKey
+            lastArtGenId = genId
+            lastArtBytes = encoded
+        }
+        return encoded
+    }
+
+    private fun encodeSquareThumbnail(source: Bitmap): ByteArray? {
+        val w = source.width
+        val h = source.height
+        val side = minOf(w, h)
+        if (side <= 0) return null
+        val x = (w - side) / 2
+        val y = (h - side) / 2
+        val cropped = if (w == h) source else Bitmap.createBitmap(source, x, y, side, side)
+        val scaled = if (cropped.width != ALBUM_ART_THUMB_PX || cropped.height != ALBUM_ART_THUMB_PX) {
+            Bitmap.createScaledBitmap(cropped, ALBUM_ART_THUMB_PX, ALBUM_ART_THUMB_PX, true)
+        } else {
+            cropped
+        }
+        return try {
+            val out = ByteArrayOutputStream(2048)
+            scaled.compress(Bitmap.CompressFormat.JPEG, ALBUM_ART_JPEG_QUALITY, out)
+            out.toByteArray()
+        } finally {
+            if (scaled !== cropped && scaled !== source) scaled.recycle()
+            if (cropped !== source) cropped.recycle()
+        }
     }
 
     private fun isControllerPlaying(controller: MediaController): Boolean {
@@ -330,6 +391,9 @@ class XmaxMediaSessionBridge(
     }
 
     companion object {
+        private const val ALBUM_ART_THUMB_PX = 64
+        private const val ALBUM_ART_JPEG_QUALITY = 78
+
         fun isNotificationAccessGranted(context: Context): Boolean {
             val appCtx = context.applicationContext
             val component = ComponentName(appCtx, XmaxMediaNotificationListener::class.java)

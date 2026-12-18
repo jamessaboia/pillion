@@ -33,10 +33,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,8 +77,14 @@ internal fun DashOnboarding(
 ) {
     val strings = AppStrings.current()
     val state by dash.state.collectAsState()
-    var step by remember { mutableStateOf(0) }
-    var code by remember { mutableStateOf("") }
+    var step by rememberSaveable { mutableStateOf(if (state.stage == DashStage.Connected) 3 else 0) }
+    var code by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(state.stage) {
+        if (state.stage == DashStage.Connected && step == 2) {
+            step = 3
+        }
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
       Box(Modifier.fillMaxSize()) {
@@ -118,7 +126,7 @@ internal fun DashOnboarding(
                 Spacer(Modifier.height(20.dp))
                 OutlinedTextField(
                     code, { code = it }, label = { Text(strings.dashOnboardCodeLabel) }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 PairProgress(state.stage, state.message, strings)

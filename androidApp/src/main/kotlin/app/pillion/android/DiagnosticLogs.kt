@@ -24,6 +24,7 @@ import androidx.core.content.FileProvider
 import app.pillion.android.sdl.SdlSessionState
 import app.pillion.core.AppInfo
 import app.pillion.core.Logger
+import app.pillion.core.i18n.AppStrings
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -185,13 +186,14 @@ object DiagnosticLogs {
                 return@Thread
             }
             val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.diagfiles", zip)
+            val strings = AppStrings.current()
             val send = Intent(Intent.ACTION_SEND)
                 .setType("application/zip")
                 .putExtra(Intent.EXTRA_STREAM, uri)
-                .putExtra(Intent.EXTRA_SUBJECT, "Pillion diagnostic logs")
+                .putExtra(Intent.EXTRA_SUBJECT, strings.diagShareSubject)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             appContext.startActivity(
-                Intent.createChooser(send, "Share Pillion logs").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                Intent.createChooser(send, strings.diagShareChooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }.apply { isDaemon = true; name = "diag-share" }.start()
     }
@@ -202,7 +204,7 @@ object DiagnosticLogs {
             deleteRecursively()
             mkdirs()
         }
-        val zip = File(outDir, "pillion-logs-$stamp.zip")
+        val zip = File(outDir, "xmax-ride-logs-$stamp.zip")
         ZipOutputStream(zip.outputStream().buffered()).use { out ->
             out.putNextEntry(ZipEntry("summary.txt"))
             out.write(summary(context).toByteArray())
@@ -228,7 +230,7 @@ object DiagnosticLogs {
 
     private fun summary(context: Context): String = buildString {
         val pm = context.packageManager
-        appendLine("Pillion diagnostics — ${Date()}")
+        appendLine("XMAX Ride diagnostics — ${Date()}")
         val installed = runCatching { pm.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
         appendLine("app: ${AppInfo.VERSION} (installed $installed)")
         appendLine("device: ${deviceLine()}")

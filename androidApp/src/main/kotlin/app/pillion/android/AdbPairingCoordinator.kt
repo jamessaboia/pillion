@@ -16,6 +16,7 @@ import android.os.Build
 import android.util.Log
 import app.pillion.MainActivity
 import app.pillion.core.DashStage
+import app.pillion.core.i18n.AppStrings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -68,7 +69,7 @@ object AdbPairingCoordinator {
     fun start(context: Context) {
         val appContext = context.applicationContext
         ensureChannel(appContext)
-        postPairingNotification(appContext, "Open the pairing-code dialog, then enter its code here.")
+        postPairingNotification(appContext, AppStrings.current().adbNotifPromptInitial)
         startDiscovery(appContext)
     }
 
@@ -107,13 +108,14 @@ object AdbPairingCoordinator {
     }
 
     private suspend fun pairWithDiscoveredEndpointBlocking(context: Context, input: String) {
+        val strings = AppStrings.current()
         val submission = parsePairingSubmission(input)
         if (submission == null) {
             _state.value = _state.value.copy(
                 stage = DashStage.Error,
-                message = "Enter the 6-digit code, or the pairing port and code.",
+                message = strings.adbNotifInvalidCode,
             )
-            postPairingNotification(context, "Enter code, or port and code, from the pairing dialog.")
+            postPairingNotification(context, strings.adbNotifInvalidCode)
             return
         }
 
@@ -127,9 +129,9 @@ object AdbPairingCoordinator {
         if (endpoint == null) {
             _state.value = _state.value.copy(
                 stage = DashStage.Error,
-                message = "No pairing port found. Enter the port and code from the dialog.",
+                message = strings.adbNotifPortMissing,
             )
-            postPairingNotification(context, "Port not found. Reply with: port code")
+            postPairingNotification(context, strings.adbNotifPortMissing)
             return
         }
 
@@ -146,28 +148,41 @@ object AdbPairingCoordinator {
     }
 
     private fun pair(context: Context, endpoint: AdbPairingEndpoint, code: String) {
+        val strings = AppStrings.current()
         val hosts = listOf(LOCALHOST, endpoint.host).distinct()
         _state.value = _state.value.copy(
             stage = DashStage.Pairing,
-            message = "Pairing on port ${endpoint.port}...",
+            message = "${strings.adbNotifPairingOnPortPrefix}${endpoint.port}…",
             endpoint = endpoint,
         )
-        postPairingNotification(context, "Pairing on port ${endpoint.port}...")
+        postPairingNotification(context, "${strings.adbNotifPairingOnPortPrefix}${endpoint.port}…")
 
         var lastFailure: Throwable? = null
         for (host in hosts) {
             runCatching {
                 PillionAdb.getInstance(context).pairDevice(host, endpoint.port, code)
             }.onSuccess {
-                _state.value = _state.value.copy(stage = DashStage.Connecting, message = "Paired. Connecting...")
+                _state.value = _state.value.copy(stage = DashStage.Connecting, message = strings.adbSetupPreparingOffline)
                 val connected = PillionAdb.getInstance(context).autoConnectDevice(context, timeoutMs = 15_000)
+                if (connected) {
+                    // Persist immediately before UI returns so process death on One UI / Android 16
+                    // never loses a completed pairing.
+                    val settings = AndroidSettingsStore(context)
+                    settings.setDashEnabled(true)
+                    runCatching {
+                        DashHelper.ensureRunning(context, DashHelper.DEFAULT_QUALITY, settings.dashResolution())
+                    }.onFailure { err ->
+                        Log.w(TAG, "adb pairing: background helper pre-warm failed (${err.message}); will retry in UI")
+                    }
+                    stopDiscovery(context)
+                }
                 _state.value = _state.value.copy(
                     stage = if (connected) DashStage.Connected else DashStage.Error,
-                    message = if (connected) "Connected as shell." else "Paired, but could not connect.",
+                    message = if (connected) strings.adbSetupReadyOffline else strings.adbNotifPairFailedRetry,
                 )
                 postPairingNotification(
                     context,
-                    if (connected) "Connected. Tap to return to Pillion." else "Paired, but connect failed.",
+                    if (connected) strings.adbNotifConnectedTapReturn else strings.adbNotifPairFailedRetry,
                     ongoing = !connected,
                     showOpenAction = connected,
                 )
@@ -177,9 +192,9 @@ object AdbPairingCoordinator {
 
         _state.value = _state.value.copy(
             stage = DashStage.Error,
-            message = lastFailure?.message ?: "Pairing failed. Check the code before it expires.",
+            message = lastFailure?.message ?: strings.adbNotifPairFailedRetry,
         )
-        postPairingNotification(context, "Pairing failed. Open the dialog and try again.")
+        postPairingNotification(context, strings.adbNotifPairFailedRetry)
     }
 
     private fun parsePairingSubmission(input: String): PairingSubmission? {
@@ -236,11 +251,13 @@ object AdbPairingCoordinator {
                         val host = serviceInfo.host?.hostAddress ?: LOCALHOST
                         val endpoint = AdbPairingEndpoint(host, serviceInfo.port)
                         Log.d(TAG, "adb pairing: resolved ${serviceInfo.serviceName} to $host:${serviceInfo.port}")
+                        val strings = AppStrings.current()
+                        val msg = "${strings.adbNotifPortFoundPrefix}${endpoint.port}${strings.adbNotifPortFoundSuffix}"
                         _state.value = _state.value.copy(
                             endpoint = endpoint,
-                            message = "Found pairing port ${endpoint.port}. Enter the code from Settings.",
+                            message = msg,
                         )
-                        postPairingNotification(context, "Found port ${endpoint.port}. Enter the 6-digit code.")
+                        postPairingNotification(context, msg)
                     }
                 })
             }
@@ -296,7 +313,7 @@ object AdbPairingCoordinator {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Pillion setup", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(CHANNEL_ID, AppStrings.current().adbNotifChannelName, NotificationManager.IMPORTANCE_HIGH),
         )
     }
 
@@ -306,11 +323,12 @@ object AdbPairingCoordinator {
         ongoing: Boolean = true,
         showOpenAction: Boolean = false,
     ) {
+        val strings = AppStrings.current()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            _state.value = _state.value.copy(message = "Allow notifications so Pillion can ask for the code in Settings.")
+            _state.value = _state.value.copy(message = strings.adbNotifAllowNotifHint)
             return
         }
 
@@ -322,18 +340,18 @@ object AdbPairingCoordinator {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
         )
         val remoteInput = RemoteInput.Builder(KEY_PAIRING_CODE)
-            .setLabel("Code, or port and code")
+            .setLabel(strings.adbNotifEnterCodeLabel)
             .build()
         val replyAction = Notification.Action.Builder(
             android.R.drawable.ic_menu_send,
-            "Enter code",
+            strings.adbNotifEnterCodeAction,
             replyPendingIntent,
         ).addRemoteInput(remoteInput).build()
 
         val contentIntent = openPillionPendingIntent(context)
         val openAction = Notification.Action.Builder(
             android.R.drawable.ic_menu_view,
-            "Open Pillion",
+            strings.adbNotifOpenAppAction,
             contentIntent,
         ).build()
 
@@ -344,7 +362,7 @@ object AdbPairingCoordinator {
             Notification.Builder(context)
         })
             .setSmallIcon(android.R.drawable.ic_menu_manage)
-            .setContentTitle("Pillion Wireless debugging setup")
+            .setContentTitle(strings.adbNotifTitle)
             .setContentText(text)
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)

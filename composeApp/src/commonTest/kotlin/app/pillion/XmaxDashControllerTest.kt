@@ -512,6 +512,33 @@ class XmaxDashControllerTest {
         }
     }
 
+    @Test
+    fun nowPlayingAlbumArtUpdatesIncrementVersionAndRespectContentEquality() {
+        val controller = XmaxDashController(stringsProvider = { StringsEn })
+        val artV1 = byteArrayOf(1, 2, 3, 4)
+        val artV1Copy = byteArrayOf(1, 2, 3, 4)
+        val artV2 = byteArrayOf(9, 8, 7, 6)
+
+        controller.updateNowPlaying(
+            XmaxNowPlaying(title = "Track A", artist = "Artist A", isPlaying = true, albumArtBytes = artV1),
+        )
+        val vAfterFirst = controller.state.value.version
+        assertTrue(controller.state.value.nowPlaying?.albumArtBytes?.contentEquals(artV1) == true)
+
+        // Structurally identical album art bytes must NOT cause a spurious redraw/version bump
+        controller.updateNowPlaying(
+            XmaxNowPlaying(title = "Track A", artist = "Artist A", isPlaying = true, albumArtBytes = artV1Copy),
+        )
+        assertEquals(vAfterFirst, controller.state.value.version)
+
+        // New album art bytes MUST bump version and update state
+        controller.updateNowPlaying(
+            XmaxNowPlaying(title = "Track A", artist = "Artist A", isPlaying = true, albumArtBytes = artV2),
+        )
+        assertTrue(controller.state.value.version > vAfterFirst)
+        assertTrue(controller.state.value.nowPlaying?.albumArtBytes?.contentEquals(artV2) == true)
+    }
+
     private fun buildHandshakeInbound(): ByteArray {
         val secData = ByteArray(16) { 0x0a }
         return NaviLiteCodec.build(1, ServiceType.ESN_UPDATE, PDT_VALUE, "YCCU".encodeToByteArray()) +

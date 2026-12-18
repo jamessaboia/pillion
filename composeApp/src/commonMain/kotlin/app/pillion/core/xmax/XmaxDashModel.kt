@@ -83,7 +83,28 @@ data class XmaxNowPlaying(
     val artist: String = "",
     val isPlaying: Boolean = false,
     val packageName: String = PKG_SPOTIFY,
-)
+    val albumArtBytes: ByteArray? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is XmaxNowPlaying) return false
+        return title == other.title &&
+            artist == other.artist &&
+            isPlaying == other.isPlaying &&
+            packageName == other.packageName &&
+            (albumArtBytes === other.albumArtBytes ||
+                (albumArtBytes != null && other.albumArtBytes != null && albumArtBytes.contentEquals(other.albumArtBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = title.hashCode()
+        result = 31 * result + artist.hashCode()
+        result = 31 * result + isPlaying.hashCode()
+        result = 31 * result + packageName.hashCode()
+        result = 31 * result + (albumArtBytes?.contentHashCode() ?: 0)
+        return result
+    }
+}
 
 /** Visual tone for the high-contrast full-card Hero takeover feedback on the XMAX TFT. */
 enum class XmaxFeedbackKind {
@@ -138,7 +159,7 @@ data class XmaxDashState(
 const val PKG_GOOGLE_MAPS = "com.google.android.apps.maps"
 const val PKG_WAZE = "com.waze"
 const val PKG_SPOTIFY = "com.spotify.music"
-const val DEFAULT_XMAX_ROAD_BAR_TEXT = "XMAX Dash"
+const val DEFAULT_XMAX_ROAD_BAR_TEXT = "XMAX Ride"
 
 private const val MAX_PLAUSIBLE_SPEED = 350
 

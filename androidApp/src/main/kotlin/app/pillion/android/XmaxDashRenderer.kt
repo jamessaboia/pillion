@@ -1,10 +1,12 @@
 package app.pillion.android
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import app.pillion.core.i18n.AppStrings
@@ -67,6 +69,58 @@ object XmaxDashRenderer {
 
     private val BOLD_SANS = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     private val REGULAR_SANS = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+
+    /** Generates a compact 64x64 synthetic album cover JPEG for the WYSIWYG simulator preview. */
+    fun createSampleAlbumArtJpeg(): ByteArray {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        return try {
+            val c = Canvas(bmp)
+            c.drawColor(Color.parseColor("#180B2E"))
+            val topGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E11D48") }
+            c.drawCircle(32f, 26f, 18f, topGlow)
+            val sun = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B") }
+            c.drawCircle(32f, 28f, 12f, sun)
+            val horizon = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B1026") }
+            c.drawRect(0f, 38f, size.toFloat(), size.toFloat(), horizon)
+            val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#38BDF8")
+                strokeWidth = 1.5f
+            }
+            c.drawLine(0f, 38f, 64f, 38f, grid)
+            c.drawLine(0f, 46f, 64f, 46f, grid)
+            c.drawLine(0f, 55f, 64f, 55f, grid)
+            c.drawLine(32f, 38f, 32f, 64f, grid)
+            c.drawLine(22f, 38f, 8f, 64f, grid)
+            c.drawLine(42f, 38f, 56f, 64f, grid)
+            val out = ByteArrayOutputStream(2048)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 78, out)
+            out.toByteArray()
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private val artCacheLock = Any()
+    private var cachedArtBytes: ByteArray? = null
+    private var cachedArtBitmap: Bitmap? = null
+
+    private fun decodeCachedAlbumArt(bytes: ByteArray?): Bitmap? {
+        if (bytes == null || bytes.isEmpty()) return null
+        synchronized(artCacheLock) {
+            val prevBytes = cachedArtBytes
+            val prevBmp = cachedArtBitmap
+            if (prevBmp != null && !prevBmp.isRecycled && prevBytes != null &&
+                (bytes === prevBytes || (bytes.size == prevBytes.size && bytes.contentEquals(prevBytes)))
+            ) {
+                return prevBmp
+            }
+            val decoded = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+            cachedArtBytes = bytes
+            cachedArtBitmap = decoded
+            return decoded
+        }
+    }
 
     fun renderJpeg(
         state: XmaxDashState,
@@ -621,49 +675,107 @@ object XmaxDashRenderer {
         canvas.drawRoundRect(rect, 11f, 11f, bgPaint)
         canvas.drawRoundRect(rect, 11f, 11f, borderPaint)
 
-        val padLeft = rect.left + 13f
-        val maxTextW = rect.width() - 26f
+        val padLeft = rect.left + 11f
+        val padRight = rect.right - 11f
+        val maxTextW = padRight - padLeft
+
+        // Top row: CarPlay-style 52x52 rounded album cover on the left + status pill & brand tag on the right.
+        val artSize = 52f
+        val artRect = RectF(padLeft, rect.top + 9f, padLeft + artSize, rect.top + 9f + artSize)
+        val artBitmap = decodeCachedAlbumArt(nowPlaying.albumArtBytes)
+        if (artBitmap != null) {
+            val clipPath = Path().apply { addRoundRect(artRect, 8f, 8f, Path.Direction.CW) }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(artBitmap, Rect(0, 0, artBitmap.width, artBitmap.height), artRect, bmpPaint)
+            canvas.restore()
+            val artBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#2A3648")
+                style = Paint.Style.STROKE
+                strokeWidth = 1.2f
+            }
+            canvas.drawRoundRect(artRect, 8f, 8f, artBorder)
+        } else {
+            val fallbackBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#131B26") }
+            val fallbackBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = COLOR_CARD_BORDER
+                style = Paint.Style.STROKE
+                strokeWidth = 1.2f
+            }
+            canvas.drawRoundRect(artRect, 8f, 8f, fallbackBg)
+            canvas.drawRoundRect(artRect, 8f, 8f, fallbackBorder)
+            val inset = RectF(artRect.left + 8f, artRect.top + 8f, artRect.right - 8f, artRect.bottom - 8f)
+            drawAppIcon(canvas, XmaxAppId.SPOTIFY, inset, focused = true)
+        }
+
+        val metaLeft = artRect.right + 9f
+        val metaW = padRight - metaLeft
+        val pillRect = RectF(metaLeft, artRect.top + 2f, padRight, artRect.top + 23f)
+        val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (nowPlaying.isPlaying) Color.parseColor("#113D23") else COLOR_CARD_FOCUSED
+        }
+        canvas.drawRoundRect(pillRect, 6f, 6f, pillBg)
 
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (nowPlaying.isPlaying) COLOR_SPOTIFY else COLOR_TEXT_MUTED
+            color = if (nowPlaying.isPlaying) COLOR_SPOTIFY else COLOR_YAMAHA_BLUE
         }
-        canvas.drawCircle(padLeft + 4.5f, rect.top + 18f, 4.5f, dotPaint)
+        canvas.drawCircle(pillRect.left + 9f, pillRect.centerY(), 3.4f, dotPaint)
 
         val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (nowPlaying.isPlaying) COLOR_GREEN_TEXT else COLOR_SUBTITLE_FOCUSED
-            textSize = 10.5f
+            textSize = 9.5f
             typeface = BOLD_SANS
             textAlign = Paint.Align.LEFT
         }
-        canvas.drawText(if (nowPlaying.isPlaying) strings.tftNowPlaying else strings.tftSpotifyPaused, padLeft + 14f, rect.top + 22f, headerPaint)
+        val pillText = if (nowPlaying.isPlaying) strings.tftNowPlaying else strings.tftSpotifyPaused
+        val pillBaseline = pillRect.centerY() - (headerPaint.ascent() + headerPaint.descent()) / 2f
+        canvas.drawText(ellipsize(pillText, headerPaint, metaW - 18f), pillRect.left + 16f, pillBaseline, headerPaint)
 
+        // Compact equalizer glyph + Spotify brand label aligned below status pill
+        val brandY = artRect.top + 42f
+        val eqPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (nowPlaying.isPlaying) COLOR_SPOTIFY else COLOR_TEXT_DIM
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 2.4f
+        }
+        val barHeights = if (nowPlaying.isPlaying) floatArrayOf(7f, 12f, 9f) else floatArrayOf(5f, 5f, 5f)
+        barHeights.forEachIndexed { idx, h ->
+            val bx = metaLeft + 4f + idx * 5f
+            canvas.drawLine(bx, brandY, bx, brandY - h, eqPaint)
+        }
+        val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_TEXT_MUTED
+            textSize = 11.5f
+            typeface = BOLD_SANS
+            textAlign = Paint.Align.LEFT
+        }
+        canvas.drawText("Spotify", metaLeft + 21f, brandY, brandPaint)
+
+        // Full-width track title + artist for instant <0.5s legibility at arm's length
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_TEXT_PRIMARY
-            textSize = 18f
+            textSize = 17f
             typeface = BOLD_SANS
             textAlign = Paint.Align.LEFT
         }
-        val titleLines = wrapTwoLines(nowPlaying.title, titlePaint, maxTextW)
-        titleLines.forEachIndexed { idx, line ->
-            canvas.drawText(line, padLeft, rect.top + 52f + idx * 22f, titlePaint)
-        }
+        canvas.drawText(ellipsize(nowPlaying.title, titlePaint, maxTextW), padLeft, rect.top + 83f, titlePaint)
 
         if (nowPlaying.artist.isNotBlank()) {
             val artistPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = COLOR_TEXT_SECONDARY
-                textSize = 13f
+                textSize = 12.5f
                 typeface = REGULAR_SANS
                 textAlign = Paint.Align.LEFT
             }
-            val artistY = if (titleLines.size > 1) rect.top + 98f else rect.top + 80f
-            canvas.drawText(ellipsize(nowPlaying.artist, artistPaint, maxTextW), padLeft, artistY, artistPaint)
+            canvas.drawText(ellipsize(nowPlaying.artist, artistPaint, maxTextW), padLeft, rect.top + 103f, artistPaint)
         }
 
         val dividerPaint = Paint().apply {
             color = COLOR_CARD_BORDER
             strokeWidth = 1f
         }
-        canvas.drawLine(padLeft, rect.bottom - 28f, rect.right - 13f, rect.bottom - 28f, dividerPaint)
+        canvas.drawLine(padLeft, rect.bottom - 27f, padRight, rect.bottom - 27f, dividerPaint)
 
         val inSpotifyDeck = state.deckMode == XmaxDeckMode.SPOTIFY_DECK
         val spotifyFocused = state.selectedItem?.id == XmaxAppId.SPOTIFY

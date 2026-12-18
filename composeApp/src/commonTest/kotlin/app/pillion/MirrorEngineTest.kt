@@ -7,6 +7,7 @@ import app.pillion.core.ScreenSource
 import app.pillion.core.nowMs
 import app.pillion.core.sleepMs
 import app.pillion.protocol.NaviLiteCodec
+import app.pillion.protocol.PDT_VALUE
 import app.pillion.protocol.ServiceType
 import kotlin.concurrent.Volatile
 import kotlin.test.Test
@@ -15,6 +16,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 
 private class FailingChannel : ByteChannel {
     @Volatile var attempts = 0
@@ -283,5 +285,144 @@ class MirrorEngineTest {
             engine.stop()
             sessionJob.cancel()
         }
+    }
+
+    @Test
+    fun deduplicate_static_frames_sends_once_gates_on_svc56_and_refreshes_on_svc55() {
+        val sessionJob = Job()
+        val channel = AckingInteractiveChannel()
+        val frameA = byteArrayOf(0x01, 0x02, 0x03, 0x04)
+        val frameB = byteArrayOf(0x05, 0x06, 0x07, 0x08)
+        val frameC = byteArrayOf(0x09, 0x0A, 0x0B, 0x0C)
+        val screen = MutableFrameScreen(frameA)
+        val engine = MirrorEngine(
+            channel = channel,
+            screen = screen,
+            maxFps = 15,
+            deduplicateStaticFrames = true,
+        )
+        try {
+            engine.start(CoroutineScope(sessionJob))
+            assertTrue(awaitMirrorCondition { channel.imageCount >= 1 }, "first static frame never sent")
+            assertTrue(awaitMirrorCondition { engine.state.value is MirrorState.Streaming }, "did not publish Streaming on first ACK")
+            sleepMs(220)
+            assertEquals(1, channel.imageCount, "unchanged static frame must not be resent repeatedly")
+
+            // Changing the frame triggers exactly one new send
+            screen.current = frameB
+            assertTrue(awaitMirrorCondition { channel.imageCount >= 2 }, "changed frame was not sent")
+            sleepMs(180)
+            assertEquals(2, channel.imageCount, "unchanged second frame must not be resent repeatedly")
+
+            // svc=56 pauses image streaming even when a new frame becomes available
+            channel.injectInbound(
+                NaviLiteCodec.build(1, ServiceType.APP_STOP_CONTENT_UPDATE_REQUEST, PDT_VALUE, byteArrayOf(1, 0)),
+            )
+            sleepMs(60)
+            screen.current = frameC
+            sleepMs(180)
+            assertEquals(2, channel.imageCount, "svc=56 must pause image sends while dash menu is open")
+
+            // svc=55 resumes streaming and forces an immediate refresh of the latest frame
+            channel.injectInbound(
+                NaviLiteCodec.build(1, ServiceType.APP_START_CONTENT_UPDATE_REQUEST, PDT_VALUE, byteArrayOf(1, 0)),
+            )
+            assertTrue(awaitMirrorCondition { channel.imageCount >= 3 }, "svc=55 did not resume & refresh frame")
+            sleepMs(150)
+            assertEquals(3, channel.imageCount, "post-resume static frame must settle at 1 send")
+
+            // Another svc=55 with the exact same static frame must still force a repaint
+            channel.injectInbound(
+                NaviLiteCodec.build(1, ServiceType.APP_START_CONTENT_UPDATE_REQUEST, PDT_VALUE, byteArrayOf(1, 0)),
+            )
+            assertTrue(awaitMirrorCondition { channel.imageCount >= 4 }, "svc=55 must force repaint of static frame")
+        } finally {
+            engine.stop()
+            sessionJob.cancel()
+        }
+    }
+
+    @Test
+    fun deduplicate_static_frames_with_keepalive_sends_periodic_heartbeat_for_ccu_watchdog() {
+        val sessionJob = Job()
+        val channel = AckingInteractiveChannel()
+        val staticFrame = byteArrayOf(0x10, 0x20, 0x30, 0x40)
+        val screen = MutableFrameScreen(staticFrame)
+        val engine = MirrorEngine(
+            channel = channel,
+            screen = screen,
+            maxFps = 10,
+            deduplicateStaticFrames = true,
+            staticFrameKeepaliveMs = 120L,
+        )
+        try {
+            engine.start(CoroutineScope(sessionJob))
+            assertTrue(awaitMirrorCondition { channel.imageCount >= 3 }, "expected initial frame + periodic keepalives")
+            assertTrue(channel.imageCount <= 6, "keepalive must stay throttled (got ${channel.imageCount})")
+        } finally {
+            engine.stop()
+            sessionJob.cancel()
+        }
+    }
+}
+
+private class MutableFrameScreen(initial: ByteArray) : ScreenSource {
+    @Volatile var current: ByteArray = initial
+    override fun start() {}
+    override fun latestFrame(): ByteArray = current
+    override fun stop() {}
+}
+
+/** Completes handshake, auto-ACKs every IMAGE frame with matching seq, and accepts injected dash frames. */
+private class AckingInteractiveChannel : ByteChannel {
+    private val handshake =
+        NaviLiteCodec.build(6, ServiceType.ESN_UPDATE, 0, byteArrayOf()) +
+            NaviLiteCodec.build(6, ServiceType.SEC_DATA, 1, ByteArray(16) { (it + 1).toByte() })
+    private var handshakeOffset = 0
+    private val inboundQueue = Channel<ByteArray>(Channel.UNLIMITED)
+    @Volatile private var closed = false
+    @Volatile var imageCount = 0
+
+    fun injectInbound(frameBytes: ByteArray) {
+        inboundQueue.trySend(frameBytes)
+    }
+
+    override fun open() {
+        closed = false
+        handshakeOffset = 0
+    }
+
+    override fun write(bytes: ByteArray) {
+        if (bytes.size >= 19 && NaviLiteCodec.serviceTypeAt(bytes, 0) == ServiceType.IMAGE) {
+            val payload = NaviLiteCodec.payloadAt(bytes, 0)
+            val seqLo = payload[1]
+            val seqHi = payload[2]
+            imageCount++
+            inboundQueue.trySend(NaviLiteCodec.build(6, ServiceType.IMAGE_ACK, PDT_VALUE, byteArrayOf(seqLo, seqHi)))
+        }
+    }
+
+    override fun read(buffer: ByteArray): Int {
+        if (closed) return -1
+        if (handshakeOffset < handshake.size) {
+            val n = minOf(buffer.size, handshake.size - handshakeOffset)
+            handshake.copyInto(buffer, 0, handshakeOffset, handshakeOffset + n)
+            handshakeOffset += n
+            return n
+        }
+        while (!closed) {
+            val next = inboundQueue.tryReceive().getOrNull()
+            if (next != null) {
+                val n = minOf(buffer.size, next.size)
+                next.copyInto(buffer, 0, 0, n)
+                return n
+            }
+            sleepMs(5)
+        }
+        return -1
+    }
+
+    override fun close() {
+        closed = true
     }
 }

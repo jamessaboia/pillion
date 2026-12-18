@@ -35,6 +35,8 @@ class MirrorEngine(
     private val onInboundFrame: (NaviFrameView) -> Unit = {},
     private val setupProfile: DashSetupProfile = DashSetupProfile.XMAX_PROBE,
     private val roadNameFlow: StateFlow<String>? = null,
+    private val deduplicateStaticFrames: Boolean = false,
+    private val staticFrameKeepaliveMs: Long = 0L,
 ) {
     private val _state = MutableStateFlow<MirrorState>(MirrorState.Idle)
     val state: StateFlow<MirrorState> = _state.asStateFlow()
@@ -43,6 +45,8 @@ class MirrorEngine(
     private var job: Job? = null
     @Volatile private var running = false
     @Volatile private var lastFrameKb = 0
+    @Volatile private var contentStreamingAllowed = true
+    @Volatile private var forceResendFrame = false
     private var seq = 1
 
     fun start(scope: CoroutineScope) {
@@ -163,6 +167,8 @@ class MirrorEngine(
             profile = setupProfile,
             roadNameProvider = { roadNameFlow?.value ?: setupProfile.initialRoadName },
         )
+        contentStreamingAllowed = true
+        forceResendFrame = false
         val roadNameCollector = roadNameFlow?.let { flow ->
             launch(Dispatchers.Default) {
                 var lastSent = setupProfile.initialRoadName
@@ -189,6 +195,28 @@ class MirrorEngine(
                         incomingFrames.send(frame)
                     } else {
                         Logger.d("dash-in: ${formatInboundFrame(frame)}")
+                        var resumeImageRefresh = false
+                        if (deduplicateStaticFrames) {
+                            when (frame.serviceType) {
+                                ServiceType.APP_STOP_CONTENT_UPDATE_REQUEST -> {
+                                    val contentType = frame.payload.firstOrNull()?.toInt()?.and(0xff)
+                                        ?: DashControlResponder.CONTENT_TYPE_NAVI_IMAGE
+                                    if (contentType == DashControlResponder.CONTENT_TYPE_NAVI_IMAGE) {
+                                        contentStreamingAllowed = false
+                                        Logger.d("session: image stream paused by dash (svc=56)")
+                                    }
+                                }
+                                ServiceType.APP_START_CONTENT_UPDATE_REQUEST -> {
+                                    val contentType = frame.payload.firstOrNull()?.toInt()?.and(0xff)
+                                        ?: DashControlResponder.CONTENT_TYPE_NAVI_IMAGE
+                                    if (contentType == DashControlResponder.CONTENT_TYPE_NAVI_IMAGE) {
+                                        contentStreamingAllowed = true
+                                        resumeImageRefresh = true
+                                        Logger.d("session: image stream resumed by dash (svc=55) -> forcing frame refresh")
+                                    }
+                                }
+                            }
+                        }
                         runCatching { responder.onInboundFrame(frame) }
                             .onSuccess { replies ->
                                 for (reply in replies) {
@@ -196,6 +224,11 @@ class MirrorEngine(
                                 }
                             }
                             .onFailure { Logger.e("dash-in: responder failed for svc=${frame.serviceType}", it) }
+                        if (resumeImageRefresh) {
+                            // Signal frame repaint AFTER control replies are queued so NAV_STATUS/ZOOM/ROAD
+                            // always flush onto RFCOMM before the refreshed JPEG.
+                            forceResendFrame = true
+                        }
                         runCatching { onInboundFrame(frame) }
                             .onFailure { Logger.e("dash-in: observer failed for svc=${frame.serviceType}", it) }
                     }
@@ -213,14 +246,24 @@ class MirrorEngine(
         // ACK returns) buffered a frame ahead and added a whole round-trip of latency on slower
         // dashes — visible as constant lag regardless of fps — which isn't worth the peak throughput.
         var lastSend = 0L
+        var lastSentFrame: ByteArray? = null
+        var hasPublishedStreaming = false
         var waitedForFrame = false
         var acks = 0
+        var skippedStatic = 0
+        var pausedTicks = 0
         var windowStart = nowMs()
+        var lastStaticLogAt = windowStart
         var ackMsTotal = 0L
         var ackMsMax = 0L
         var consecutiveTimeouts = 0
         while (running) {
             drainOutboundControl(outboundControl)
+            if (deduplicateStaticFrames && !contentStreamingAllowed) {
+                pausedTicks++
+                awaitAndDrainOutboundControl(outboundControl, SILENT_SCREEN_POLL_MS)
+                continue
+            }
             val jpeg = screen.latestFrame()
             if (jpeg == null) {
                 if (!waitedForFrame) {
@@ -230,7 +273,32 @@ class MirrorEngine(
                 awaitAndDrainOutboundControl(outboundControl, SILENT_SCREEN_POLL_MS)
                 continue
             }
-            if (minIntervalMs > 0L) {
+            val forced = forceResendFrame
+            if (deduplicateStaticFrames && !forced) {
+                val prev = lastSentFrame
+                val sameAsLast = prev != null && (jpeg === prev || (jpeg.size == prev.size && jpeg.contentEquals(prev)))
+                val keepaliveDue = staticFrameKeepaliveMs > 0L && (nowMs() - lastSend) >= staticFrameKeepaliveMs
+                if (sameAsLast && !keepaliveDue) {
+                    skippedStatic++
+                    val now = nowMs()
+                    if (now - lastStaticLogAt >= STATIC_TELEMETRY_INTERVAL_MS) {
+                        Logger.d("session: static hold (sent=$acks skippedStatic=$skippedStatic paused=$pausedTicks lastKb=$lastFrameKb)")
+                        if (hasPublishedStreaming && acks == 0) {
+                            _state.value = MirrorState.Streaming(0.0, lastFrameKb)
+                        }
+                        acks = 0
+                        skippedStatic = 0
+                        pausedTicks = 0
+                        ackMsTotal = 0L
+                        ackMsMax = 0L
+                        windowStart = now
+                        lastStaticLogAt = now
+                    }
+                    awaitAndDrainOutboundControl(outboundControl, SILENT_SCREEN_POLL_MS)
+                    continue
+                }
+            }
+            if (minIntervalMs > 0L && !forced && lastSend > 0L) {
                 val wait = minIntervalMs - (nowMs() - lastSend)
                 if (wait > 0L) {
                     val deadline = nowMs() + wait
@@ -243,6 +311,11 @@ class MirrorEngine(
                 }
             }
             drainOutboundControl(outboundControl)
+            if (deduplicateStaticFrames && !contentStreamingAllowed) {
+                pausedTicks++
+                continue
+            }
+            forceResendFrame = false
             val sentAt = nowMs()
             lastSend = sentAt
             val sentSeq = seq and 0xffff
@@ -256,12 +329,14 @@ class MirrorEngine(
             }
             if (!running) break
             if (!acknowledged) {
+                lastSentFrame = null
                 consecutiveTimeouts++
                 if (consecutiveTimeouts == 1 || consecutiveTimeouts % 10 == 0) {
                     Logger.e("session: IMAGE_ACK_TIMEOUT seq=$sentSeq after ${ACK_TIMEOUT_MS}ms (consecutive=$consecutiveTimeouts)")
                 }
                 continue // Send the freshest image without reopening a healthy RFCOMM link.
             }
+            lastSentFrame = jpeg
             if (consecutiveTimeouts > 0) {
                 Logger.d("session: IMAGE_ACK recovered seq=$sentSeq after $consecutiveTimeouts timeout(s)")
                 consecutiveTimeouts = 0
@@ -270,15 +345,27 @@ class MirrorEngine(
             ackMsTotal += ackMs
             if (ackMs > ackMsMax) ackMsMax = ackMs
             acks++
+            if (!hasPublishedStreaming) {
+                hasPublishedStreaming = true
+                _state.value = MirrorState.Streaming(1.0, lastFrameKb)
+            }
             val elapsed = nowMs() - windowStart
             if (elapsed >= 1000) {
                 val avgAckMs = if (acks > 0) ackMsTotal / acks else 0L
-                Logger.d("session: $acks fps, $lastFrameKb KB/frame, ack ${avgAckMs}ms avg/${ackMsMax}ms max")
+                val extra = if (deduplicateStaticFrames && (skippedStatic > 0 || pausedTicks > 0)) {
+                    ", skippedStatic=$skippedStatic, paused=$pausedTicks"
+                } else {
+                    ""
+                }
+                Logger.d("session: $acks fps, $lastFrameKb KB/frame, ack ${avgAckMs}ms avg/${ackMsMax}ms max$extra")
                 _state.value = MirrorState.Streaming(acks * 1000.0 / elapsed, lastFrameKb)
                 acks = 0
+                skippedStatic = 0
+                pausedTicks = 0
                 ackMsTotal = 0L
                 ackMsMax = 0L
                 windowStart = nowMs()
+                lastStaticLogAt = windowStart
             }
         }
         } finally {
@@ -342,6 +429,7 @@ class MirrorEngine(
         const val HANDSHAKE_TIMEOUT_MS = 5000L
         const val ACK_TIMEOUT_MS = 2000L
         const val SILENT_SCREEN_POLL_MS = 15L
+        const val STATIC_TELEMETRY_INTERVAL_MS = 5000L
         const val CONTROL_QUEUE_CAPACITY = 64
     }
 }

@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
         previewBatteryMonitor = XmaxBatteryMonitor(applicationContext) {
             xmaxPreviewBattery.value = it
         }
+        val samplePreviewAlbumArt = XmaxDashRenderer.createSampleAlbumArtJpeg()
         setContent {
             App(
                 ::controllerFor, updateChecker, settingsStore, dashSetup,
@@ -143,7 +144,18 @@ class MainActivity : ComponentActivity() {
                 xmaxPreviewNavigation = XmaxMediaNotificationListener.activeNavigation,
                 xmaxPreviewActionExecutor = previewActionExecutor,
                 renderXmaxPreview = { dashState ->
-                    val jpeg = XmaxDashRenderer.renderJpeg(dashState)
+                    val np = dashState.nowPlaying
+                    val effectiveState = if (
+                        dashState.isPreview &&
+                        np != null &&
+                        np.albumArtBytes == null &&
+                        np.title == "Blinding Lights"
+                    ) {
+                        dashState.copy(nowPlaying = np.copy(albumArtBytes = samplePreviewAlbumArt))
+                    } else {
+                        dashState
+                    }
+                    val jpeg = XmaxDashRenderer.renderJpeg(effectiveState)
                     val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
                     XmaxPreviewFrame(image = bitmap.asImageBitmap(), jpegBytes = jpeg.size)
                 },

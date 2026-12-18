@@ -134,8 +134,8 @@ class XmaxHybridScreenSource(
     private companion object {
         /** Solid-black 480x234 JPEG from an empty VirtualDisplay is ~1.0–1.3 KB; real maps are 5–14 KB. */
         const val EMPTY_BLACK_FRAME_MAX_BYTES = 1800
-        /** Ignore transient black/loading frames during the first 3 s after promoting an app. */
-        const val STARTUP_GRACE_MS = 3000L
+        /** Ignore transient black/loading frames during the first 5 s after promoting (covers Waze GL cold-start). */
+        const val STARTUP_GRACE_MS = 5000L
         /** Auto-return to LAUNCHER if the empty black frame persists for 1.5 s. */
         const val EMPTY_BLACK_RETURN_MS = 1500L
     }

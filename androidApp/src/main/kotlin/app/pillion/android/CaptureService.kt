@@ -25,6 +25,7 @@ import app.pillion.core.NaviFrameView
 import app.pillion.core.ScreenSource
 import app.pillion.core.MirrorState
 import app.pillion.core.CastMode
+import app.pillion.core.i18n.AppStrings
 import app.pillion.core.xmax.XmaxDashController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -388,6 +389,8 @@ class CaptureService : Service() {
             onInboundFrame = controller::onInboundFrame,
             setupProfile = DashSetupProfile.XMAX_PROBE.copy(initialRoadName = controller.roadBarText.value),
             roadNameFlow = controller.roadBarText,
+            deduplicateStaticFrames = true,
+            staticFrameKeepaliveMs = XMAX_STATIC_KEEPALIVE_MS,
         )
     }
 
@@ -502,6 +505,8 @@ class CaptureService : Service() {
         onInboundFrame: (NaviFrameView) -> Unit = {},
         setupProfile: DashSetupProfile = DashSetupProfile.XMAX_PROBE,
         roadNameFlow: StateFlow<String>? = null,
+        deduplicateStaticFrames: Boolean = false,
+        staticFrameKeepaliveMs: Long = 0L,
     ) {
         val mirror = MirrorEngine(
             channel = RfcommByteChannel(),
@@ -511,14 +516,17 @@ class CaptureService : Service() {
             onInboundFrame = onInboundFrame,
             setupProfile = setupProfile,
             roadNameFlow = roadNameFlow,
+            deduplicateStaticFrames = deduplicateStaticFrames,
+            staticFrameKeepaliveMs = staticFrameKeepaliveMs,
         )
         engine = mirror
         scope.launch {
             mirror.state.collect { state ->
                 _state.value = state
                 _xmaxController.value?.setLinkConnected(state is MirrorState.Streaming)
+                val strings = AppStrings.current()
                 when (state) {
-                    is MirrorState.Streaming -> updateNotification("Streaming — ${state.kbPerFrame} KB/frame")
+                    is MirrorState.Streaming -> updateNotification("${strings.notifStreamingPrefix}${state.kbPerFrame} KB")
                     is MirrorState.Error -> { updateNotification(state.message); stopSelf() }
                     else -> {}
                 }
@@ -616,7 +624,7 @@ class CaptureService : Service() {
 
     /** Foreground with the right service type: mediaProjection for mirror, connectedDevice for dash. */
     private fun startForegroundTyped(type: Int) {
-        val notification = buildNotification("Connecting to dash…")
+        val notification = buildNotification(AppStrings.current().notifConnecting)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notification, type)
         } else {
@@ -625,21 +633,22 @@ class CaptureService : Service() {
     }
 
     private fun buildNotification(text: String): Notification {
+        val strings = AppStrings.current()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Pillion", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL_ID, strings.notifChannelName, NotificationManager.IMPORTANCE_LOW),
             )
             Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("Pillion — mirroring to dash")
+                .setContentTitle(strings.notifTitle)
                 .setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_menu_share)
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setContentTitle("Pillion — mirroring to dash")
+                .setContentTitle(strings.notifTitle)
                 .setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_menu_share)
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .build()
         }
     }
@@ -654,6 +663,13 @@ class CaptureService : Service() {
         private const val PROMOTE_GRACE_MS = 2500L
         private const val XMAX_LIVE_MAP_QUALITY = 48
         private const val XMAX_MAX_FPS = 10
+        /**
+         * Yamaha XMAX 300 CCU (`006-B3952-03`) shows a blue loading spinner after ~2–5 s of zero
+         * image frames and drops Bluetooth ACL after ~30–35 s of image silence. A gentle 2 fps
+         * (500 ms) heartbeat keeps the link rock-solid while cutting static JPEG decodes by 5–7x
+         * and still pushing every button/UI change with 0 ms delay.
+         */
+        private const val XMAX_STATIC_KEEPALIVE_MS = 500L
         private const val NOTIF_ID = 1
         private const val CHANNEL_ID = "pillion"
         private const val TAG = "Pillion"

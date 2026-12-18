@@ -5,8 +5,10 @@ import app.pillion.core.i18n.AppStrings
 import app.pillion.core.i18n.StringsEn
 import app.pillion.core.i18n.StringsPtBr
 import app.pillion.core.i18n.resolveAppLanguage
+import app.pillion.core.xmax.DEFAULT_XMAX_ROAD_BAR_TEXT
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -47,5 +49,28 @@ class AppStringsTest {
         assertTrue(en.dashOnboardStep0Title.isNotBlank())
         assertTrue(pt.dashOnboardStep0Title.isNotBlank())
         assertNotEquals(en.dashOnboardStep0Title, pt.dashOnboardStep0Title)
+
+        assertNotEquals(en.settingsTitle, pt.settingsTitle)
+        assertNotEquals(en.homeTagline, pt.homeTagline)
+    }
+
+    @Test
+    fun rebrandUsesXmaxRideAndPreservesPolyFormRequiredNotice() {
+        assertEquals("XMAX Ride", DEFAULT_XMAX_ROAD_BAR_TEXT)
+        listOf(StringsEn, StringsPtBr).forEach { s ->
+            assertEquals("XMAX Ride", s.brandName)
+            assertFalse(s.tftEnableInApp.contains("Pillion", ignoreCase = true))
+            assertFalse(s.tftLiveMapOffSubtitle.contains("Pillion", ignoreCase = true))
+            assertFalse(s.dashOnboardStep1Sub.contains("Pillion", ignoreCase = true))
+            assertFalse(s.dashOnboardStep2Sub.contains("Pillion", ignoreCase = true))
+            assertFalse(s.restrictedDialogBody.contains("Pillion", ignoreCase = true))
+            assertFalse(s.adbNotifTitle.contains("Pillion", ignoreCase = true))
+            assertFalse(s.adbNotifChannelName.contains("Pillion", ignoreCase = true))
+            assertFalse(s.adbNotifConnectedTapReturn.contains("Pillion", ignoreCase = true))
+            assertFalse(s.adbNotifOpenAppAction.contains("Pillion", ignoreCase = true))
+            assertFalse(s.diagShareSubject.contains("Pillion", ignoreCase = true))
+            assertEquals("PolyForm Noncommercial License 1.0.0", s.licenseDialogPolyformTitle)
+            assertEquals("Required Notice: Copyright 2026 the Pillion authors", s.licenseDialogRequiredNotice)
+        }
     }
 }

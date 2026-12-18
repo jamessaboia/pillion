@@ -1,7 +1,6 @@
 package app.pillion.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,23 +50,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pillion.core.CastMode
 import app.pillion.core.MirrorState
-import app.pillion.core.UpdateInfo
 import app.pillion.core.i18n.AppStrings
 import app.pillion.core.i18n.Strings
-import app.pillion.resources.Res
-import app.pillion.resources.app_icon
-import org.jetbrains.compose.resources.painterResource
+import app.pillion.core.xmax.XmaxAppId
+import app.pillion.core.xmax.XmaxDashState
+import app.pillion.core.xmax.XmaxDeckMode
 
 @Composable
 internal fun HomeScreen(
     state: MirrorState,
-    bikeName: String,
-    update: UpdateInfo?,
+    liveDashState: XmaxDashState? = null,
     onOpenSettings: () -> Unit,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
     castMode: CastMode = CastMode.NONE,
-    showXmaxDash: Boolean = false,
     onStartXmaxDash: () -> Unit = {},
     onStopXmaxDash: () -> Unit = {},
     onOpenXmaxPreview: (() -> Unit)? = null,
@@ -76,26 +69,24 @@ internal fun HomeScreen(
     onOpenMediaAccessSettings: (() -> Unit)? = null,
     onOpenAppInfoSettings: (() -> Unit)? = null,
     onOpenDashSetup: (() -> Unit)? = null,
-    showDash: Boolean = false,
     dashReady: Boolean = false,
-    onStartDash: () -> Unit = {},
-    onStopDash: () -> Unit = {},
 ) {
     val strings = AppStrings.current()
     var showRestrictedAccessDialog by remember { mutableStateOf(false) }
+    val cockpitActive = castMode == CastMode.XMAX_DASH ||
+        state is MirrorState.Connecting ||
+        state is MirrorState.Streaming
 
     Column(
         modifier = Modifier.fillMaxSize()
             .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 14.dp),
+            .padding(horizontal = 22.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (update != null) {
-            UpdateReminder(strings.homeUpdateAvailablePrefix + update.version, onClick = onOpenSettings)
-            Spacer(Modifier.height(12.dp))
-        }
         Box(Modifier.fillMaxWidth()) {
-            Box(Modifier.align(Alignment.TopCenter)) { Wordmark(bikeName, strings.homeTagline) }
+            Box(Modifier.align(Alignment.TopCenter)) {
+                Wordmark(strings)
+            }
             IconButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.TopEnd)) {
                 Icon(
                     Icons.Filled.Settings,
@@ -104,89 +95,68 @@ internal fun HomeScreen(
                 )
             }
         }
+
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (state is MirrorState.Idle) {
                 Column(
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    if (showXmaxDash) {
-                        XmaxReadinessCard(
-                            strings = strings,
-                            mediaAccessGranted = xmaxMediaAccessGranted,
-                            liveMapReady = dashReady,
-                            onSetupMediaAccess = if (onOpenMediaAccessSettings != null) {
-                                { showRestrictedAccessDialog = true }
-                            } else {
-                                null
-                            },
-                            onSetupLiveMap = onOpenDashSetup,
-                        )
-                        Spacer(Modifier.height(14.dp))
-                    }
+                    XmaxReadinessCard(
+                        strings = strings,
+                        mediaAccessGranted = xmaxMediaAccessGranted,
+                        liveMapReady = dashReady,
+                        onSetupMediaAccess = if (onOpenMediaAccessSettings != null) {
+                            { showRestrictedAccessDialog = true }
+                        } else {
+                            null
+                        },
+                        onSetupLiveMap = onOpenDashSetup,
+                    )
+                    Spacer(Modifier.height(16.dp))
                     ConnectGuide(strings)
                 }
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    StatusDisplay(state, strings)
+                    StatusDisplay(state, liveDashState, strings)
                 }
             }
         }
-        if (showXmaxDash) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PrimaryButton(
-                    state = state,
-                    onStart = onStartXmaxDash,
-                    onStop = onStopXmaxDash,
-                    castMode = castMode,
-                    buttonMode = CastMode.XMAX_DASH,
-                    label = "XMAX Dash",
-                    strings = strings,
-                    modifier = Modifier.weight(1f),
-                )
-                if (onOpenXmaxPreview != null) {
-                    FilledTonalButton(
-                        onClick = onOpenXmaxPreview,
-                        modifier = Modifier.height(52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text(strings.homePreviewButton, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-        }
-        PrimaryButton(
-            state = state,
-            onStart = onStart,
-            onStop = onStop,
-            castMode = castMode,
-            buttonMode = CastMode.MIRROR,
-            label = strings.homeMirrorScreenLabel,
-            strings = strings,
-            standalone = !showDash && !showXmaxDash,
-        )
-        if (showDash) {
-            Spacer(Modifier.height(10.dp))
+
+        Spacer(Modifier.height(12.dp))
+
+        // Single hero CTA for the exclusive Yamaha XMAX 300 touring cockpit
+        Button(
+            onClick = if (cockpitActive) onStopXmaxDash else onStartXmaxDash,
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (cockpitActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+        ) {
             Text(
-                if (dashReady) strings.homeVirtualDisplayLabel else strings.homeSetupVdInSettings,
-                style = MaterialTheme.typography.bodySmall,
+                if (cockpitActive) "${strings.homeStopPrefix}${strings.homeCockpitLabel}"
+                else "${strings.homeStartPrefix}${strings.homeCockpitLabel}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
             )
-            Spacer(Modifier.height(6.dp))
-            PrimaryButton(
-                state = state,
-                onStart = onStartDash,
-                onStop = onStopDash,
-                castMode = castMode,
-                buttonMode = CastMode.DASH,
-                label = strings.homeVirtualDisplayLabel,
-                strings = strings,
-                available = dashReady,
-            )
+        }
+
+        if (onOpenXmaxPreview != null) {
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onOpenXmaxPreview,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Text(
+                    if (cockpitActive) strings.homeLiveViewButton else strings.homePreviewButton,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 
@@ -284,23 +254,22 @@ private fun XmaxReadinessCard(
 ) {
     val needsAttention = !mediaAccessGranted || !liveMapReady
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (needsAttention) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (needsAttention) 1.5.dp else 1.dp,
-            color = if (needsAttention) Color(0xAAF59E0B) else MaterialTheme.colorScheme.outlineVariant,
+            color = if (needsAttention) Color(0xAAF59E0B) else Color(0x5522C55E),
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(15.dp)) {
             Text(
                 strings.xmaxChecklistTitle,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (needsAttention) Color(0xFFF59E0B) else Color(0xFF4ADE80),
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             ReadinessRow(
                 title = strings.xmaxNotifTitle,
                 subtitle = if (mediaAccessGranted) strings.xmaxNotifGrantedSub else strings.xmaxNotifMissingSub,
@@ -310,9 +279,9 @@ private fun XmaxReadinessCard(
                 onAction = onSetupMediaAccess,
             )
             if (onSetupLiveMap != null) {
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                Spacer(Modifier.height(10.dp))
                 ReadinessRow(
                     title = strings.xmaxLiveMapTitle,
                     subtitle = if (liveMapReady) strings.xmaxLiveMapReadySub else strings.xmaxLiveMapMissingSub,
@@ -358,11 +327,11 @@ private fun ReadinessRow(
         if (ready) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = Color(0x2216A34A),
+                color = Color(0x2222C55E),
             ) {
                 Text(
                     okLabel,
-                    color = Color(0xFF16A34A),
+                    color = Color(0xFF4ADE80),
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -380,99 +349,183 @@ private fun ReadinessRow(
 }
 
 @Composable
-private fun UpdateReminder(text: String, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+private fun Wordmark(strings: Strings) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        XmaxRideLogo(size = 56.dp)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            strings.brandName,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp,
+        )
+        Text(
+            strings.homeTagline,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         ) {
             Text(
-                text,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
+                strings.brandBadge,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
-            )
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
     }
 }
 
 @Composable
-private fun Wordmark(bikeName: String, tagline: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(
-            painter = painterResource(Res.drawable.app_icon),
-            contentDescription = "Pillion",
-            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Pillion",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.5.sp,
-        )
-        Text(
-            tagline,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        // Shown so a screenshot/video tells which head-unit path (Bluetooth vs USB) is active.
-        Text(
-            bikeName,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
-}
-
-@Composable
-private fun StatusDisplay(state: MirrorState, strings: Strings) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun StatusDisplay(state: MirrorState, liveDashState: XmaxDashState?, strings: Strings) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         when (state) {
             MirrorState.Idle -> Unit
             MirrorState.Connecting -> {
                 CircularProgressIndicator(
                     color = MaterialTheme.colorScheme.primary,
                     strokeWidth = 3.dp,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(36.dp),
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(strings.homeConnecting, style = MaterialTheme.typography.titleMedium)
             }
             is MirrorState.Streaming -> {
-                Text(
-                    formatFps(state.fps),
-                    fontSize = 72.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    "fps",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "${strings.homeMirroringKbPrefix}${state.kbPerFrame}${strings.homeMirroringKbSuffix}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                val activeModeText = when (liveDashState?.deckMode) {
+                    XmaxDeckMode.SPOTIFY_DECK -> strings.homeConnectedModeSpotify
+                    XmaxDeckMode.LIVE_MAP -> {
+                        val mapName = when (liveDashState.activeLiveMapApp) {
+                            XmaxAppId.WAZE -> "Waze"
+                            else -> "Google Maps"
+                        }
+                        "${strings.homeConnectedModeLiveMap} · $mapName"
+                    }
+                    else -> strings.homeConnectedModeMenu
+                }
+                val liveSummary = liveDashState?.navGuidance?.let { nav ->
+                    listOf(nav.distance, nav.roadName.ifBlank { nav.instruction })
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                } ?: liveDashState?.nowPlaying?.let { np ->
+                    listOf(np.title, np.artist)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" — ")
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.5.dp, Color(0x7722C55E)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0x2222C55E),
+                            border = BorderStroke(1.dp, Color(0x6622C55E)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF22C55E)))
+                                Text(
+                                    strings.homeConnectedBadge,
+                                    color = Color(0xFF4ADE80),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.5.sp,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            strings.homeConnectedPocketTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            strings.homeConnectedPocketSub,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                strings.homeConnectedScreenLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                activeModeText,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        if (!liveSummary.isNullOrBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                liveSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                strings.homeConnectedControlsHint,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.secondary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        val telemetryText = if (state.fps >= 0.5) {
+                            "Bluetooth · ${state.kbPerFrame} KB · ${formatFps(state.fps)} fps"
+                        } else {
+                            "Bluetooth · ${state.kbPerFrame} KB · ${strings.homeStaticHoldLabel}"
+                        }
+                        Text(
+                            telemetryText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             MirrorState.Broadcasting -> {
-                StatusDot(MaterialTheme.colorScheme.primary)
+                StatusDot(Color(0xFF22C55E))
                 Spacer(Modifier.height(14.dp))
                 Text(strings.homeBroadcasting, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
@@ -509,75 +562,49 @@ private fun ConnectGuide(strings: Strings) {
         strings.homeGuideStep1,
         strings.homeGuideStep2,
         strings.homeGuideStep3,
-        strings.homeGuideStep4,
-        strings.homeGuideStep5,
     )
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            strings.homeBeforeYouRide,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(10.dp))
-        steps.forEachIndexed { index, step -> StepRow(index + 1, step) }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(15.dp)) {
+            Text(
+                strings.homeBeforeYouRide,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(8.dp))
+            steps.forEachIndexed { index, step -> StepRow(index + 1, step) }
+        }
     }
 }
 
 @Composable
 private fun StepRow(number: Int, text: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Box(
-            modifier = Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+            modifier = Modifier.size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 "$number",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimary,
             )
         }
-        Spacer(Modifier.size(12.dp))
+        Spacer(Modifier.size(10.dp))
         Text(
             text,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun PrimaryButton(
-    state: MirrorState,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
-    castMode: CastMode,
-    buttonMode: CastMode,
-    label: String,
-    strings: Strings,
-    available: Boolean = true,
-    standalone: Boolean = false,
-    modifier: Modifier = Modifier.fillMaxWidth(),
-) {
-    val active = if (standalone) state is MirrorState.Connecting || state is MirrorState.Streaming || state is MirrorState.Broadcasting else castMode == buttonMode
-    Button(
-        onClick = if (active) onStop else onStart,
-        enabled = active || (available && castMode == CastMode.NONE),
-        modifier = modifier.height(52.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (active) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-    ) {
-        Text(
-            if (active) "${strings.homeStopPrefix}$label" else "${strings.homeStartPrefix}$label",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
         )
     }
 }

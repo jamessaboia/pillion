@@ -58,7 +58,7 @@
 
     <application
         android:name="app.pillion.android.PillionApp"
-        android:label="Pillion"
+        android:label="XMAX Ride"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
@@ -78,7 +78,7 @@
         <activity
             android:name="app.pillion.android.AdbBootstrapActivity"
             android:exported="true"
-            android:label="Pillion ADB setup (dev)" />
+            android:label="XMAX Ride ADB setup" />
 
         <receiver
             android:name="app.pillion.android.AdbPairingCodeReceiver"
@@ -92,7 +92,7 @@
         <!-- XMAX Dash: enables MediaSessionManager.getActiveSessions() for live Spotify Now Playing & Play/Pause. -->
         <service
             android:name="app.pillion.android.XmaxMediaNotificationListener"
-            android:label="XMAX Dash Media"
+            android:label="XMAX Ride Media"
             android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>

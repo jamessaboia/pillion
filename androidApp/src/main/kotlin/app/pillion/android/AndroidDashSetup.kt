@@ -6,6 +6,7 @@ import android.provider.Settings
 import app.pillion.core.DashSetup
 import app.pillion.core.DashStage
 import app.pillion.core.DashState
+import app.pillion.core.i18n.AppStrings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +33,11 @@ class AndroidDashSetup(
 
     init {
         scope.launch {
+            if (DashHelper.isRunning(this@AndroidDashSetup.context)) {
+                helperPrepared = true
+                settings.setDashEnabled(true)
+                _state.value = DashState(DashStage.Connected, AppStrings.current().adbSetupReadyOffline)
+            }
             AdbPairingCoordinator.state.collect { state ->
                 _state.value = DashState(state.stage, state.message)
                 if (state.stage == DashStage.Connected && !helperPrepared) {
@@ -68,19 +74,21 @@ class AndroidDashSetup(
     }
 
     private fun prepareHelper() {
-        _state.value = DashState(DashStage.Connecting, "Preparing dash display for offline rides...")
+        val strings = AppStrings.current()
+        _state.value = DashState(DashStage.Connecting, strings.adbSetupPreparingOffline)
         runCatching {
-            DashHelper.ensureRunning(context, DashHelper.DEFAULT_QUALITY, settings.dashResolution())
+            DashHelper.ensureRunning(context, DashHelper.DEFAULT_QUALITY, settings.dashResolution(), preferExisting = true)
         }.onSuccess {
+            settings.setDashEnabled(true)
             _state.value = DashState(
                 DashStage.Connected,
-                "Ready. You can start without Wi-Fi until the phone restarts.",
+                strings.adbSetupReadyOffline,
             )
         }.onFailure { t ->
             helperPrepared = false
             _state.value = DashState(
                 DashStage.Error,
-                t.message ?: "Connected, but dash helper could not be prepared.",
+                t.message ?: strings.adbNotifPairFailedRetry,
             )
         }
     }
