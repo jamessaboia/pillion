@@ -9,12 +9,14 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.KeyEvent
 import app.pillion.core.Logger
+import app.pillion.core.i18n.AppStrings
 import app.pillion.core.xmax.PKG_SPOTIFY
 import app.pillion.core.xmax.XmaxActionOutcome
 import app.pillion.core.xmax.XmaxNowPlaying
@@ -91,13 +93,14 @@ class XmaxMediaSessionBridge(
      * screen is locked/off in the rider's pocket.
      */
     fun togglePlayPause(): XmaxActionOutcome {
+        val strings = AppStrings.current()
         val granted = isNotificationAccessGranted(appContext)
         onAccessChanged(granted)
         if (!granted) {
             Logger.d("xmax-dash: media toggle blocked (notification access not granted)")
             return XmaxActionOutcome.Warning(
-                title = "MEDIA ACCESS",
-                subtitle = "Enable in Pillion",
+                title = strings.tftMediaAccess,
+                subtitle = strings.tftEnableInApp,
             )
         }
 
@@ -124,9 +127,9 @@ class XmaxMediaSessionBridge(
                     )
                 }
                 return if (playing) {
-                    XmaxActionOutcome.Success(title = "PAUSED", subtitle = title)
+                    XmaxActionOutcome.Success(title = strings.tftPaused, subtitle = title)
                 } else {
-                    XmaxActionOutcome.Success(title = "PLAYING", subtitle = title)
+                    XmaxActionOutcome.Success(title = strings.tftPlaying, subtitle = title)
                 }
             }
         }
@@ -135,9 +138,9 @@ class XmaxMediaSessionBridge(
         val dispatched = dispatchMediaPlayPauseKey()
         Logger.d("xmax-dash: media fallback keyevent dispatched=$dispatched")
         return if (dispatched) {
-            XmaxActionOutcome.Success(title = "SPOTIFY", subtitle = "Play/Pause sent")
+            XmaxActionOutcome.Success(title = "SPOTIFY", subtitle = strings.spotifyPlayPauseSent)
         } else {
-            XmaxActionOutcome.Warning(title = "SPOTIFY", subtitle = "No active player")
+            XmaxActionOutcome.Warning(title = "SPOTIFY", subtitle = strings.spotifyNoActivePlayer)
         }
     }
 
@@ -147,7 +150,7 @@ class XmaxMediaSessionBridge(
      */
     fun skipToNext(): XmaxActionOutcome = dispatchTrackTransport(
         actionName = "NEXT",
-        successTitle = "NEXT TRACK",
+        successTitle = AppStrings.current().spotifyNextTrackUpper,
         fallbackKeyCode = KeyEvent.KEYCODE_MEDIA_NEXT,
         transportCall = { it.transportControls.skipToNext() },
     )
@@ -158,7 +161,7 @@ class XmaxMediaSessionBridge(
      */
     fun skipToPrevious(): XmaxActionOutcome = dispatchTrackTransport(
         actionName = "PREVIOUS",
-        successTitle = "PREV TRACK",
+        successTitle = AppStrings.current().spotifyPrevTrackUpper,
         fallbackKeyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS,
         transportCall = { it.transportControls.skipToPrevious() },
     )
@@ -169,13 +172,14 @@ class XmaxMediaSessionBridge(
         fallbackKeyCode: Int,
         transportCall: (MediaController) -> Unit,
     ): XmaxActionOutcome {
+        val strings = AppStrings.current()
         val granted = isNotificationAccessGranted(appContext)
         onAccessChanged(granted)
         if (!granted) {
             Logger.d("xmax-dash: media $actionName blocked (notification access not granted)")
             return XmaxActionOutcome.Warning(
-                title = "MEDIA ACCESS",
-                subtitle = "Enable in Pillion",
+                title = strings.tftMediaAccess,
+                subtitle = strings.tftEnableInApp,
             )
         }
 
@@ -194,7 +198,7 @@ class XmaxMediaSessionBridge(
         return if (dispatched) {
             XmaxActionOutcome.Success(title = successTitle, subtitle = "Spotify")
         } else {
-            XmaxActionOutcome.Warning(title = "SPOTIFY", subtitle = "No active player")
+            XmaxActionOutcome.Warning(title = "SPOTIFY", subtitle = strings.spotifyNoActivePlayer)
         }
     }
 
@@ -346,6 +350,17 @@ class XmaxMediaSessionBridge(
             runCatching {
                 val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+        }
+
+        /** Opens Pillion's App Info screen so Android 13–16 users can tap ⋮ → Allow restricted settings. */
+        fun openAppInfoSettings(context: Context) {
+            runCatching {
+                val intent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
             }
         }

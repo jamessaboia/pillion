@@ -16,7 +16,8 @@ Load only the document matching the current branch:
 1. **Draft a mini-spec first:** For every feature or behavior change, create a concise spec at `docs/xmax-dash/specs/SPEC-XX-<slug>.md` containing: objective, in-scope / out-of-scope, exact files to touch, observable acceptance criteria, and verification steps.
 2. **Gate on approval:** Present the mini-spec and wait for user approval before editing production code.
 3. **Ship small, minimal diffs:** Implement strictly what the approved spec defines, keeping changes isolated to clean seams (such as a new `ScreenSource` or an inbound frame hook in `MirrorEngine`) so upstream Bluetooth transport stays intact.
-4. **Verify & sync docs:** Run the relevant unit tests (`./gradlew :composeApp:testDebugUnitTest` or targeted test task) and update `docs/xmax-dash/ARCHITECTURE.md` whenever file paths, classes, or seams change.
+4. **Verify & sync docs:** Run the relevant unit tests (`./gradlew :composeApp:testAndroidHostTest` or targeted test task) and update `docs/xmax-dash/ARCHITECTURE.md` whenever file paths, classes, or seams change.
+5. **Mandatory PT-BR & EN Localization (No Hardcoded UI Copy):** Every new user-facing string (on the XMAX 300 TFT renderer, controller/executor feedback, or phone Compose UI) MUST be added to `composeApp/src/commonMain/kotlin/app/pillion/core/i18n/AppStrings.kt` (`Strings` data class) with **both `StringsPtBr` (PT-BR) and `StringsEn` (EN)** translations — never hardcode raw single-language strings in UI or renderer code. The app follows the device system locale automatically (`pt*` → PT-BR; any other language → EN).
 
 ## Token & Context Economy (Lightweight Orchestration)
 

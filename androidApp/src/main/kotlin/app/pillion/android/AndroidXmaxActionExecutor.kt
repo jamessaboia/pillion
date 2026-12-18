@@ -1,10 +1,8 @@
 package app.pillion.android
 
-import android.app.KeyguardManager
 import android.content.Context
-import android.content.Intent
-import android.os.PowerManager
 import app.pillion.core.Logger
+import app.pillion.core.i18n.AppStrings
 import app.pillion.core.xmax.XmaxActionExecutor
 import app.pillion.core.xmax.XmaxActionOutcome
 import app.pillion.core.xmax.XmaxAppId
@@ -14,14 +12,15 @@ import app.pillion.core.xmax.XmaxSpotifyAction
 
 /**
  * Android implementation of [XmaxActionExecutor]:
- * - **Spotify:** executes screen-off-safe Play/Pause directly via [XmaxMediaSessionBridge].
- * - **Google Maps / Waze:** opens the app on the phone when unlocked; when locked/screen-off
- *   (where Android 16 blocks background activity launches), returns a clear amber Hero warning
- *   without disturbing the active Bluetooth stream.
+ * - **Spotify:** executes screen-off-safe Play/Pause and Next/Prev directly via [XmaxMediaSessionBridge].
+ * - **Google Maps / Waze:** promotes the real app onto the `DashServer` `VirtualDisplay` via
+ *   [onPromoteLiveMap] when wired in a live session (working both unlocked and locked in pocket),
+ *   or returns a clean localized warning when Live Map is unavailable.
  */
 class AndroidXmaxActionExecutor(
     context: Context,
     private val mediaBridge: XmaxMediaSessionBridge,
+    private val onPromoteLiveMap: ((component: String) -> Boolean)? = null,
 ) : XmaxActionExecutor {
 
     private val appContext = context.applicationContext
@@ -30,62 +29,55 @@ class AndroidXmaxActionExecutor(
         return when (item.id) {
             XmaxAppId.SPOTIFY -> mediaBridge.togglePlayPause()
             XmaxAppId.GOOGLE_MAPS,
-            XmaxAppId.WAZE -> launchAppIfUnlocked(item)
+            XmaxAppId.WAZE -> promoteLiveMap(item)
         }
     }
 
     override fun executeSpotifyAction(action: XmaxSpotifyAction, state: XmaxDashState): XmaxActionOutcome {
+        val strings = AppStrings.current()
         return when (action) {
             XmaxSpotifyAction.TOGGLE_PLAY_PAUSE -> mediaBridge.togglePlayPause()
             XmaxSpotifyAction.NEXT -> mediaBridge.skipToNext()
             XmaxSpotifyAction.PREVIOUS -> mediaBridge.skipToPrevious()
-            XmaxSpotifyAction.BACK -> XmaxActionOutcome.Success("LAUNCHER", "")
+            XmaxSpotifyAction.BACK -> XmaxActionOutcome.Success(strings.feedbackLauncher, "")
         }
     }
 
-    private fun launchAppIfUnlocked(item: XmaxMenuItem): XmaxActionOutcome {
-        if (isPhoneLockedOrAsleep()) {
-            Logger.d("xmax-dash: launch deferred (phone locked) pkg=${item.packageName}")
-            return XmaxActionOutcome.Warning(
+    private fun promoteLiveMap(item: XmaxMenuItem): XmaxActionOutcome {
+        val strings = AppStrings.current()
+        val promoter = onPromoteLiveMap
+            ?: return XmaxActionOutcome.Success(
                 title = item.label.uppercase(),
-                subtitle = "Unlock to open",
+                subtitle = strings.tftLiveMapOpeningSubtitle,
             )
-        }
 
-        val launchIntent = runCatching {
-            appContext.packageManager.getLaunchIntentForPackage(item.packageName)
+        val component = runCatching {
+            appContext.packageManager.getLaunchIntentForPackage(item.packageName)?.component?.flattenToString()
         }.getOrNull()
 
-        if (launchIntent == null) {
-            Logger.d("xmax-dash: no launch intent pkg=${item.packageName}")
+        if (component.isNullOrBlank()) {
+            Logger.d("xmax-dash: no launch component pkg=${item.packageName}")
             return XmaxActionOutcome.Warning(
-                title = "NO APP",
+                title = strings.tftNoApp,
                 subtitle = item.label,
             )
         }
 
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        return runCatching {
-            appContext.startActivity(launchIntent)
-            Logger.d("xmax-dash: launched pkg=${item.packageName}")
+        val ok = runCatching { promoter(component) }.getOrElse { err ->
+            Logger.e("xmax-dash: live map promote failed for $component", err)
+            false
+        }
+        return if (ok) {
+            Logger.d("xmax-dash: live map promoted component=$component")
             XmaxActionOutcome.Success(
                 title = item.label.uppercase(),
-                subtitle = "Opening on phone",
+                subtitle = strings.tftLiveMapOpeningSubtitle,
             )
-        }.getOrElse { err ->
-            Logger.e("xmax-dash: failed to launch pkg=${item.packageName}", err)
+        } else {
             XmaxActionOutcome.Warning(
-                title = item.label.uppercase(),
-                subtitle = "Unlock to open",
+                title = strings.tftLiveMapOffTitle,
+                subtitle = strings.tftLiveMapOffSubtitle,
             )
         }
-    }
-
-    private fun isPhoneLockedOrAsleep(): Boolean {
-        val km = appContext.getSystemService(KeyguardManager::class.java)
-        val pm = appContext.getSystemService(PowerManager::class.java)
-        val locked = km?.isKeyguardLocked == true || km?.isDeviceLocked == true
-        val asleep = pm?.isInteractive == false
-        return locked || asleep
     }
 }

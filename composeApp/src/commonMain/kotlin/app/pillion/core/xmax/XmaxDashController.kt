@@ -2,43 +2,58 @@ package app.pillion.core.xmax
 
 import app.pillion.core.Logger
 import app.pillion.core.NaviFrameView
+import app.pillion.core.i18n.AppStrings
+import app.pillion.core.i18n.Strings
 import app.pillion.core.nowMs as platformNowMs
 import app.pillion.protocol.ServiceType
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
- * Pure, thread-safe state machine driving the dedicated XMAX Dash Coolwalk cockpit.
+ * Pure, thread-safe state machine driving the dedicated XMAX Dash Coolwalk & Live Map cockpit.
  *
- * Consumes inbound NaviLite frames forwarded by `MirrorEngine.onInboundFrame`:
- * - `svc=51` (Up): moves focus circularly Up immediately and arms a short rock-confirm window.
- *   Repeated `51` presses NEVER confirm (eliminates accidental confirmations when scrolling fast).
- * - `svc=52` (Down): if received within [rockConfirmWindowMs] of `51`, naturally steps focus back
- *   to the pre-`51` item and confirms it (`ROCK_CONFIRM`, badge `▲▼`). Otherwise moves focus
- *   circularly Down normally.
- * - `svc=49` (Native Select -> Stop Route): confirms the currently focused item (`SELECT_49`, badge `SEL`).
- * - `svc=48, 50, 53, 54` (Other native Select-menu options): logs and flashes a Hero diagnostic card.
- * - `svc=65` (Vehicle speed): silently parses and stores live bike speed in background state.
- *
- * Supports two vertical decks:
- * - [XmaxDeckMode.LAUNCHER]: Google Maps, Waze, Spotify (confirming Spotify enters [XmaxDeckMode.SPOTIFY_DECK]).
- * - [XmaxDeckMode.SPOTIFY_DECK]: Play/Pause, Next Track, Prev Track, Back (screen-off media controls).
+ * Glove-safe handlebar ergonomics (never relies on Yamaha's Select menu for Spotify controls):
+ * - [XmaxDeckMode.LAUNCHER] (3 items: Google Maps, Waze, Spotify):
+ *   - `svc=52` (▼ Down): cycles focus circularly downward (`0 → 1 → 2 → 0`, max 2 clicks).
+ *   - `svc=51` (▲ Up): immediately opens/confirms the focused item without leaving the canvas.
+ *   - `svc=49` (Hold Select → Stop Route): stays safely in `LAUNCHER` (1-way menu return prevents
+ *     accidental double-toggles when Yamaha's native submenu stays open).
+ * - [XmaxDeckMode.SPOTIFY_DECK] (in-canvas direct media controls):
+ *   - `svc=51` (▲ Up): Next Track immediately.
+ *   - `svc=52` (▼ Down, single click): Play / Pause after a short [spotifyBackDoubleTapWindowMs]
+ *     debounce window so a rapid double-click never pauses music.
+ *   - `svc=52` + `svc=52` (▼▼ rapid double-click ≤ [spotifyBackDoubleTapWindowMs]): immediately
+ *     exits back to [XmaxDeckMode.LAUNCHER] without leaving the canvas or touching Select.
+ *   - `svc=49` (Hold Select → Stop Route): also exits cleanly back to [XmaxDeckMode.LAUNCHER].
+ * - [XmaxDeckMode.LIVE_MAP] (real Google Maps / Waze via `DashServer` `VirtualDisplay`):
+ *   - `svc=49` (Hold Select → Stop Route): switches back to [XmaxDeckMode.LAUNCHER] immediately
+ *     while keeping the map warm on the virtual display (no phone wake in pocket).
+ *   - `svc=51`/`52` (▲/▼): stay safely on the live map and log cadence bursts for field telemetry.
  */
 class XmaxDashController(
     initialItems: List<XmaxMenuItem> = defaultXmaxMenuItems(),
     isPreview: Boolean = false,
+    initialLiveMapReady: Boolean = false,
     private val actionExecutor: XmaxActionExecutor = DEFAULT_ACTION_EXECUTOR,
+    private val stringsProvider: () -> Strings = { AppStrings.current() },
     private val nowMs: () -> Long = { platformNowMs() },
-    private val rockConfirmWindowMs: Long = DEFAULT_ROCK_CONFIRM_WINDOW_MS,
     private val feedbackDurationMs: Long = DEFAULT_FEEDBACK_DURATION_MS,
+    private val spotifyBackDoubleTapWindowMs: Long = DEFAULT_SPOTIFY_BACK_DOUBLE_TAP_WINDOW_MS,
+    private val scheduleDelayed: (delayMs: Long, block: () -> Unit) -> () -> Unit = ::defaultScheduleDelayed,
 ) {
     private val _state = MutableStateFlow(
         XmaxDashState(
             items = initialItems,
             selectedIndex = 0,
+            liveMapReady = initialLiveMapReady,
             isPreview = isPreview,
         ),
     )
@@ -48,7 +63,20 @@ class XmaxDashController(
     /** Live string mirrored to Yamaha's native bottom bar (`CUR_ROAD_NAME_UPDATE svc=3`). */
     val roadBarText: StateFlow<String> = _roadBarText.asStateFlow()
 
+    private val spotifyDownLock = Any()
+    private var pendingSpotifyDownSeq: Long = 0L
+    private var pendingSpotifyDownAtMs: Long? = null
+    private var pendingSpotifyDownCancel: (() -> Unit)? = null
+    @Volatile private var lastLiveMapDownAtMs: Long? = null
+
     @Volatile private var lastNavButtonAtMs: Long? = null
+    @Volatile private var lastNavServiceType: Int? = null
+    @Volatile private var burstStartAtMs: Long? = null
+    @Volatile private var sameButtonStreak: Int = 0
+
+    /** Exposed for unit tests verifying Hold-▲/▼ cadence burst tracking. */
+    val lastCadenceStreak: Int
+        get() = sameButtonStreak
 
     /** Entry point wired directly to `MirrorEngine(onInboundFrame = ...)`. */
     fun onInboundFrame(frame: NaviFrameView) {
@@ -66,153 +94,156 @@ class XmaxDashController(
     }
 
     /**
-     * Handles physical/simulated Up (`svc=51`): always scrolls focus circularly up and arms the
-     * alternating Rock Confirm (`▲ -> ▼`) anchor. Rapid `▲▲▲` presses never trigger confirmation.
+     * Handles physical/simulated Up (`svc=51`):
+     * - `LAUNCHER`: 1-click confirm/open focused item immediately.
+     * - `SPOTIFY_DECK`: 1-click Next Track immediately (cancels any pending single-down debounce).
+     * - `LIVE_MAP`: stays on map safely (logs cadence burst for Hold-▲ probe).
      */
     fun onUpPressed() {
         val now = nowMs()
-        logButtonCadence(ServiceType.APP_MAP_ZOOM_IN_REQUEST, now)
-        var focusLog: String? = null
+        val current = _state.value
+        logButtonCadence(ServiceType.APP_MAP_ZOOM_IN_REQUEST, now, current.deckMode)
 
-        _state.update { current ->
-            when (current.deckMode) {
-                XmaxDeckMode.LAUNCHER -> {
-                    if (current.items.isEmpty()) return@update current
-                    val nextIndex = (current.selectedIndex - 1 + current.items.size) % current.items.size
-                    focusLog = "xmax-dash: focus deck=LAUNCHER index=$nextIndex item=${current.items[nextIndex].id.name} via=UP"
-                    current.copy(
-                        selectedIndex = nextIndex,
-                        pendingRockAnchor = current.selectedIndex,
-                        pendingRockAtMs = now,
-                        version = current.version + 1,
-                    )
-                }
-                XmaxDeckMode.SPOTIFY_DECK -> {
-                    val size = SPOTIFY_DECK_ACTIONS.size
-                    val nextIndex = (current.spotifySelectedIndex - 1 + size) % size
-                    focusLog = "xmax-dash: focus deck=SPOTIFY_DECK index=$nextIndex action=${SPOTIFY_DECK_ACTIONS[nextIndex].name} via=UP"
-                    current.copy(
-                        spotifySelectedIndex = nextIndex,
-                        pendingRockAnchor = current.spotifySelectedIndex,
-                        pendingRockAtMs = now,
-                        version = current.version + 1,
-                    )
-                }
+        when (current.deckMode) {
+            XmaxDeckMode.LAUNCHER -> confirmSelected(source = SOURCE_UP_CONFIRM)
+            XmaxDeckMode.SPOTIFY_DECK -> {
+                cancelPendingSpotifyDown()
+                executeSpotifyAction(
+                    action = XmaxSpotifyAction.NEXT,
+                    stateSnapshot = current,
+                    source = SOURCE_UP_DIRECT,
+                    now = now,
+                )
             }
+            XmaxDeckMode.LIVE_MAP -> Unit
         }
-        focusLog?.let { Logger.d(it) }
     }
 
     /**
-     * Handles physical/simulated Down (`svc=52`): if pressed within [rockConfirmWindowMs] after Up,
-     * restores the pre-Up item and confirms it (`ROCK_CONFIRM`); otherwise moves focus down normally.
+     * Handles physical/simulated Down (`svc=52`):
+     * - `LAUNCHER`: moves focus circularly downward (`0 → 1 → 2 → 0`).
+     * - `SPOTIFY_DECK`: 1 click triggers Play / Pause after [spotifyBackDoubleTapWindowMs];
+     *   a second click within [spotifyBackDoubleTapWindowMs] (`▼▼`) cancels Play/Pause and
+     *   exits cleanly back to `LAUNCHER` without touching Yamaha's Select menu.
+     * - `LIVE_MAP`: stays on map safely (logs cadence burst for Hold-▼ probe).
      */
     fun onDownPressed() {
         val now = nowMs()
-        logButtonCadence(ServiceType.APP_MAP_ZOOM_OUT_REQUEST, now)
+        val before = _state.value
+        logButtonCadence(ServiceType.APP_MAP_ZOOM_OUT_REQUEST, now, before.deckMode)
 
-        var pendingExecution: PendingConfirmation? = null
-        var focusLog: String? = null
-
-        _state.update { current ->
-            val anchor = current.pendingRockAnchor
-            val anchorAt = current.pendingRockAtMs
-            val isRockConfirm = anchor != null &&
-                anchorAt != null &&
-                (now - anchorAt) in 0..rockConfirmWindowMs
-
-            if (isRockConfirm) {
-                focusLog = null
-                when (current.deckMode) {
-                    XmaxDeckMode.LAUNCHER -> {
-                        if (current.items.isEmpty()) return@update current
-                        val targetIndex = anchor.coerceIn(0, current.items.lastIndex)
-                        val updated = current.copy(
-                            selectedIndex = targetIndex,
-                            pendingRockAnchor = null,
-                            pendingRockAtMs = null,
-                            version = current.version + 1,
-                        )
-                        pendingExecution = PendingConfirmation.LauncherItem(
-                            item = updated.items[targetIndex],
-                            snapshot = updated,
-                        )
-                        updated
+        when (before.deckMode) {
+            XmaxDeckMode.LAUNCHER -> {
+                var focusLog: String? = null
+                _state.update { current ->
+                    if (current.items.isEmpty() || current.deckMode != XmaxDeckMode.LAUNCHER) {
+                        return@update current
                     }
-                    XmaxDeckMode.SPOTIFY_DECK -> {
-                        val targetIndex = anchor.coerceIn(0, SPOTIFY_DECK_ACTIONS.lastIndex)
-                        val updated = current.copy(
-                            spotifySelectedIndex = targetIndex,
-                            pendingRockAnchor = null,
-                            pendingRockAtMs = null,
-                            version = current.version + 1,
-                        )
-                        pendingExecution = PendingConfirmation.SpotifyControl(
-                            action = SPOTIFY_DECK_ACTIONS[targetIndex],
-                            snapshot = updated,
-                        )
-                        updated
-                    }
-                }
-            } else {
-                pendingExecution = null
-                when (current.deckMode) {
-                    XmaxDeckMode.LAUNCHER -> {
-                        if (current.items.isEmpty()) return@update current
-                        val nextIndex = (current.selectedIndex + 1) % current.items.size
-                        focusLog = "xmax-dash: focus deck=LAUNCHER index=$nextIndex item=${current.items[nextIndex].id.name} via=DOWN"
-                        current.copy(
-                            selectedIndex = nextIndex,
-                            pendingRockAnchor = null,
-                            pendingRockAtMs = null,
-                            version = current.version + 1,
-                        )
-                    }
-                    XmaxDeckMode.SPOTIFY_DECK -> {
-                        val size = SPOTIFY_DECK_ACTIONS.size
-                        val nextIndex = (current.spotifySelectedIndex + 1) % size
-                        focusLog = "xmax-dash: focus deck=SPOTIFY_DECK index=$nextIndex action=${SPOTIFY_DECK_ACTIONS[nextIndex].name} via=DOWN"
-                        current.copy(
-                            spotifySelectedIndex = nextIndex,
-                            pendingRockAnchor = null,
-                            pendingRockAtMs = null,
-                            version = current.version + 1,
-                        )
-                    }
-                }
-            }
-        }
-
-        focusLog?.let { Logger.d(it) }
-        pendingExecution?.let { dispatchConfirmation(it, SOURCE_ROCK_CONFIRM, now) }
-    }
-
-    /** Confirms the currently focused item in the active deck (triggered by `svc=49` or simulator). */
-    fun confirmSelected(source: String = SOURCE_SELECT_49) {
-        val now = nowMs()
-        var pendingExecution: PendingConfirmation? = null
-
-        _state.update { current ->
-            val cleared = current.copy(
-                pendingRockAnchor = null,
-                pendingRockAtMs = null,
-            )
-            pendingExecution = when (cleared.deckMode) {
-                XmaxDeckMode.LAUNCHER -> {
-                    val item = cleared.selectedItem ?: return@update current
-                    PendingConfirmation.LauncherItem(item = item, snapshot = cleared)
-                }
-                XmaxDeckMode.SPOTIFY_DECK -> {
-                    PendingConfirmation.SpotifyControl(
-                        action = cleared.selectedSpotifyAction,
-                        snapshot = cleared,
+                    val nextIndex = (current.selectedIndex + 1) % current.items.size
+                    focusLog = "xmax-dash: focus deck=LAUNCHER index=$nextIndex item=${current.items[nextIndex].id.name} via=DOWN"
+                    current.copy(
+                        selectedIndex = nextIndex,
+                        version = current.version + 1,
                     )
                 }
+                focusLog?.let { Logger.d(it) }
             }
-            cleared
+            XmaxDeckMode.SPOTIFY_DECK -> handleSpotifyDownPress(now)
+            XmaxDeckMode.LIVE_MAP -> handleLiveMapDownPress(now)
         }
+    }
 
-        pendingExecution?.let { dispatchConfirmation(it, source, now) }
+    /**
+     * Handles Select (`svc=49`) or `LAUNCHER` 1-click `▲` confirmation:
+     * - `LAUNCHER`:
+     *   - `SOURCE_UP_CONFIRM` (`▲`): opens focused item (Spotify → `SPOTIFY_DECK`; Maps/Waze → `LIVE_MAP`).
+     *   - `SOURCE_SELECT_49` (`svc=49`): safe 1-way no-op in `LAUNCHER` (prevents accidental
+     *     double-toggles when Yamaha's native "Parar navegação" menu stays open after returning).
+     * - `SPOTIFY_DECK`: returns to `LAUNCHER` focused on Spotify.
+     * - `LIVE_MAP`: returns immediately to `LAUNCHER` (preserving `activeLiveMapApp` for quick resume).
+     */
+    fun confirmSelected(source: String = SOURCE_SELECT_49) {
+        val now = nowMs()
+        val snapshot = _state.value
+
+        when (snapshot.deckMode) {
+            XmaxDeckMode.LAUNCHER -> {
+                if (source == SOURCE_SELECT_49) {
+                    Logger.d("xmax-dash: select-49 ignored in LAUNCHER (already in menu)")
+                    return
+                }
+                val item = snapshot.selectedItem ?: return
+                executeLauncherConfirmation(item, snapshot, source, now)
+            }
+            XmaxDeckMode.SPOTIFY_DECK -> {
+                cancelPendingSpotifyDown()
+                exitSpotifyDeckToLauncher(source)
+            }
+            XmaxDeckMode.LIVE_MAP -> {
+                lastLiveMapDownAtMs = null
+                exitLiveMapToLauncher(source)
+            }
+        }
+    }
+
+    /** Updates whether the background `DashServer` Live Map pipeline is ready to promote Maps/Waze. */
+    fun setLiveMapReady(ready: Boolean) {
+        _state.update { current ->
+            if (current.liveMapReady == ready) current
+            else {
+                val nextMode = if (!ready && current.deckMode == XmaxDeckMode.LIVE_MAP) {
+                    XmaxDeckMode.LAUNCHER
+                } else {
+                    current.deckMode
+                }
+                val nextActiveMap = if (!ready) null else current.activeLiveMapApp
+                current.copy(
+                    liveMapReady = ready,
+                    deckMode = nextMode,
+                    activeLiveMapApp = nextActiveMap,
+                    version = current.version + 1,
+                )
+            }
+        }
+    }
+
+    /** Called when the phone unlocks and reclaims the map app back onto display 0. */
+    fun onLiveMapDemoted() {
+        lastLiveMapDownAtMs = null
+        Logger.d("xmax-dash: live-map demoted -> returning to LAUNCHER")
+        _state.update { current ->
+            if (current.deckMode != XmaxDeckMode.LIVE_MAP && current.activeLiveMapApp == null) {
+                current
+            } else {
+                current.copy(
+                    deckMode = if (current.deckMode == XmaxDeckMode.LIVE_MAP) XmaxDeckMode.LAUNCHER else current.deckMode,
+                    activeLiveMapApp = null,
+                    activeFeedback = null,
+                    version = current.version + 1,
+                )
+            }
+        }
+    }
+
+    /**
+     * Called when the promoted navigation app closes/crashes on the phone (empty black virtual
+     * display frame persists), matching CarPlay behavior by returning cleanly to the Launcher.
+     */
+    fun onLiveMapClosed() {
+        lastLiveMapDownAtMs = null
+        Logger.d("xmax-dash: live-map closed/empty -> auto-returning to LAUNCHER")
+        _state.update { current ->
+            if (current.deckMode != XmaxDeckMode.LIVE_MAP && current.activeLiveMapApp == null) {
+                current
+            } else {
+                current.copy(
+                    deckMode = XmaxDeckMode.LAUNCHER,
+                    activeLiveMapApp = null,
+                    activeFeedback = null,
+                    version = current.version + 1,
+                )
+            }
+        }
     }
 
     /** Updates link status reflected in the left status strip header. */
@@ -313,32 +344,122 @@ class XmaxDashController(
         else current.copy(activeFeedback = validFeedback)
     }
 
-    private fun logButtonCadence(serviceType: Int, now: Long) {
-        val prev = lastNavButtonAtMs
-        lastNavButtonAtMs = now
-        val dt = if (prev != null) now - prev else -1L
-        Logger.d("xmax-dash: input svc=$serviceType dtMs=$dt")
+    private fun handleSpotifyDownPress(now: Long) {
+        var triggerBack = false
+        var scheduledSeq: Long? = null
+
+        synchronized(spotifyDownLock) {
+            val prevAt = pendingSpotifyDownAtMs
+            val isDoubleDown = prevAt != null && (now - prevAt) in 0..spotifyBackDoubleTapWindowMs
+            if (isDoubleDown) {
+                pendingSpotifyDownSeq++
+                pendingSpotifyDownAtMs = null
+                pendingSpotifyDownCancel?.invoke()
+                pendingSpotifyDownCancel = null
+                triggerBack = true
+            } else {
+                pendingSpotifyDownCancel?.invoke()
+                val seq = ++pendingSpotifyDownSeq
+                pendingSpotifyDownAtMs = now
+                scheduledSeq = seq
+                pendingSpotifyDownCancel = scheduleDelayed(spotifyBackDoubleTapWindowMs) {
+                    firePendingSpotifyDown(seq)
+                }
+            }
+        }
+
+        if (triggerBack) {
+            exitSpotifyDeckToLauncher(SOURCE_DOUBLE_DOWN_BACK)
+        } else if (spotifyBackDoubleTapWindowMs <= 0L) {
+            scheduledSeq?.let(::firePendingSpotifyDown)
+        }
     }
 
-    private fun dispatchConfirmation(
-        target: PendingConfirmation,
-        source: String,
-        now: Long,
-    ) {
-        when (target) {
-            is PendingConfirmation.LauncherItem -> executeLauncherConfirmation(
-                item = target.item,
-                stateSnapshot = target.snapshot,
-                source = source,
-                now = now,
-            )
-            is PendingConfirmation.SpotifyControl -> executeSpotifyDeckConfirmation(
-                action = target.action,
-                stateSnapshot = target.snapshot,
-                source = source,
-                now = now,
+    private fun firePendingSpotifyDown(seq: Long) {
+        val shouldExecute = synchronized(spotifyDownLock) {
+            if (seq != pendingSpotifyDownSeq || pendingSpotifyDownAtMs == null) {
+                false
+            } else {
+                pendingSpotifyDownAtMs = null
+                pendingSpotifyDownCancel = null
+                true
+            }
+        }
+        if (!shouldExecute) return
+        val current = _state.value
+        if (current.deckMode != XmaxDeckMode.SPOTIFY_DECK) return
+        executeSpotifyAction(
+            action = XmaxSpotifyAction.TOGGLE_PLAY_PAUSE,
+            stateSnapshot = current,
+            source = SOURCE_DOWN_DIRECT,
+            now = nowMs(),
+        )
+    }
+
+    private fun cancelPendingSpotifyDown() {
+        synchronized(spotifyDownLock) {
+            pendingSpotifyDownSeq++
+            pendingSpotifyDownAtMs = null
+            pendingSpotifyDownCancel?.invoke()
+            pendingSpotifyDownCancel = null
+        }
+    }
+
+    private fun handleLiveMapDownPress(now: Long) {
+        val prev = lastLiveMapDownAtMs
+        if (prev != null && (now - prev) in 0..spotifyBackDoubleTapWindowMs) {
+            lastLiveMapDownAtMs = null
+            exitLiveMapToLauncher(SOURCE_DOUBLE_DOWN_BACK)
+        } else {
+            lastLiveMapDownAtMs = now
+        }
+    }
+
+    private fun exitLiveMapToLauncher(source: String) {
+        val snapshot = _state.value
+        Logger.d("xmax-dash: exit-deck mode=LAUNCHER from=LIVE_MAP activeMap=${snapshot.activeLiveMapApp?.name} via=$source")
+        _state.update { current ->
+            val mapIndex = current.activeLiveMapApp?.let { activeId ->
+                current.items.indexOfFirst { it.id == activeId }.takeIf { it >= 0 }
+            } ?: current.selectedIndex
+            current.copy(
+                deckMode = XmaxDeckMode.LAUNCHER,
+                selectedIndex = mapIndex,
+                activeFeedback = null,
+                version = current.version + 1,
             )
         }
+    }
+
+    private fun exitSpotifyDeckToLauncher(source: String) {
+        Logger.d("xmax-dash: exit-deck mode=LAUNCHER from=SPOTIFY_DECK via=$source")
+        _state.update { current ->
+            val spotifyIndex = current.items.indexOfFirst { it.id == XmaxAppId.SPOTIFY }
+                .takeIf { it >= 0 } ?: current.selectedIndex
+            current.copy(
+                deckMode = XmaxDeckMode.LAUNCHER,
+                selectedIndex = spotifyIndex,
+                activeFeedback = null,
+                version = current.version + 1,
+            )
+        }
+    }
+
+    private fun logButtonCadence(serviceType: Int, now: Long, deckMode: XmaxDeckMode) {
+        val prevAt = lastNavButtonAtMs
+        val prevSvc = lastNavServiceType
+        val dt = if (prevAt != null) now - prevAt else -1L
+        val continuingBurst = prevSvc == serviceType && dt in 0..CADENCE_BURST_MAX_GAP_MS
+        if (continuingBurst) {
+            sameButtonStreak += 1
+        } else {
+            sameButtonStreak = 1
+            burstStartAtMs = now
+        }
+        val burstMs = burstStartAtMs?.let { now - it } ?: 0L
+        lastNavButtonAtMs = now
+        lastNavServiceType = serviceType
+        Logger.d("xmax-dash: input svc=$serviceType dtMs=$dt streak=$sameButtonStreak burstMs=$burstMs deck=${deckMode.name}")
     }
 
     private fun executeLauncherConfirmation(
@@ -347,11 +468,12 @@ class XmaxDashController(
         source: String,
         now: Long,
     ) {
+        val strings = stringsProvider()
         val viaTag = viaBadge(source)
 
         if (!item.installed) {
             val feedback = XmaxActionFeedback(
-                title = "NO APP",
+                title = strings.tftNoApp,
                 subtitle = "${item.label} · $viaTag",
                 kind = XmaxFeedbackKind.WARNING,
                 expiresAtMs = now + feedbackDurationMs,
@@ -363,18 +485,29 @@ class XmaxDashController(
             return
         }
 
-        // Confirming installed Spotify enters the dedicated screen-off Spotify Controls Deck.
         if (item.id == XmaxAppId.SPOTIFY) {
             Logger.d("xmax-dash: enter-deck mode=SPOTIFY_DECK via=$source")
             _state.update { current ->
                 current.copy(
                     deckMode = XmaxDeckMode.SPOTIFY_DECK,
-                    spotifySelectedIndex = 0,
                     activeFeedback = null,
-                    pendingRockAnchor = null,
-                    pendingRockAtMs = null,
                     version = current.version + 1,
                 )
+            }
+            return
+        }
+
+        // Google Maps / Waze -> Live Visual Map via DashServer when ready; graceful fallback otherwise.
+        if (!stateSnapshot.liveMapReady) {
+            val feedback = XmaxActionFeedback(
+                title = strings.tftLiveMapOffTitle,
+                subtitle = formatSubtitle(strings.tftLiveMapOffSubtitle, viaTag),
+                kind = XmaxFeedbackKind.WARNING,
+                expiresAtMs = now + feedbackDurationMs,
+            )
+            Logger.d("xmax-dash: confirm item=${item.id.name} liveMapReady=false outcome=LIVE_MAP_OFF via=$source")
+            _state.update { current ->
+                current.copy(activeFeedback = feedback, version = current.version + 1)
             }
             return
         }
@@ -386,44 +519,48 @@ class XmaxDashController(
             logLabel = item.id.name,
             viaTag = viaTag,
             now = now,
+            strings = strings,
         )
-        Logger.d("xmax-dash: confirm item=${item.id.name} installed=true outcome=$outcomeTag via=$source")
+        val enteredLiveMap = result.getOrNull() is XmaxActionOutcome.Success
+        Logger.d("xmax-dash: confirm item=${item.id.name} liveMapReady=true enteredLiveMap=$enteredLiveMap outcome=$outcomeTag via=$source")
         _state.update { current ->
-            current.copy(activeFeedback = feedback, version = current.version + 1)
+            if (enteredLiveMap) {
+                current.copy(
+                    deckMode = XmaxDeckMode.LIVE_MAP,
+                    activeLiveMapApp = item.id,
+                    activeFeedback = feedback,
+                    version = current.version + 1,
+                )
+            } else {
+                current.copy(
+                    activeFeedback = feedback,
+                    version = current.version + 1,
+                )
+            }
         }
     }
 
-    private fun executeSpotifyDeckConfirmation(
+    private fun executeSpotifyAction(
         action: XmaxSpotifyAction,
         stateSnapshot: XmaxDashState,
         source: String,
         now: Long,
     ) {
-        if (action == XmaxSpotifyAction.BACK) {
-            Logger.d("xmax-dash: exit-deck mode=LAUNCHER via=$source")
-            _state.update { current ->
-                val spotifyIndex = current.items.indexOfFirst { it.id == XmaxAppId.SPOTIFY }
-                    .takeIf { it >= 0 } ?: current.selectedIndex
-                current.copy(
-                    deckMode = XmaxDeckMode.LAUNCHER,
-                    selectedIndex = spotifyIndex,
-                    activeFeedback = null,
-                    pendingRockAnchor = null,
-                    pendingRockAtMs = null,
-                    version = current.version + 1,
-                )
-            }
-            return
-        }
-
+        val strings = stringsProvider()
         val viaTag = viaBadge(source)
         val result = runCatching { actionExecutor.executeSpotifyAction(action, stateSnapshot) }
         val (feedback, outcomeTag) = outcomeToFeedback(
             result = result,
-            fallbackTitle = action.label.uppercase(),
+            fallbackTitle = when (action) {
+                XmaxSpotifyAction.NEXT -> strings.spotifyNextTrackUpper
+                XmaxSpotifyAction.PREVIOUS -> strings.spotifyPrevTrackUpper
+                XmaxSpotifyAction.TOGGLE_PLAY_PAUSE -> "SPOTIFY"
+                XmaxSpotifyAction.BACK -> strings.feedbackLauncher
+            },
             logLabel = "SPOTIFY_${action.name}",
             viaTag = viaTag,
             now = now,
+            strings = strings,
         )
         Logger.d("xmax-dash: spotify-action action=${action.name} outcome=$outcomeTag via=$source")
         _state.update { current ->
@@ -437,6 +574,7 @@ class XmaxDashController(
         logLabel: String,
         viaTag: String,
         now: Long,
+        strings: Strings,
     ): Pair<XmaxActionFeedback, String> = result.fold(
         onSuccess = { outcome ->
             when (outcome) {
@@ -458,7 +596,7 @@ class XmaxDashController(
             Logger.e("xmax-dash: action executor failed for $logLabel", error)
             XmaxActionFeedback(
                 title = fallbackTitle,
-                subtitle = "Action failed · $viaTag",
+                subtitle = "${strings.feedbackActionFailed} · $viaTag",
                 kind = XmaxFeedbackKind.WARNING,
                 expiresAtMs = now + feedbackDurationMs,
             ) to "ERROR(${error.message ?: error::class.simpleName})"
@@ -466,7 +604,9 @@ class XmaxDashController(
     )
 
     private fun viaBadge(source: String): String = when (source) {
-        SOURCE_ROCK_CONFIRM -> "▲▼"
+        SOURCE_UP_CONFIRM, SOURCE_UP_DIRECT -> "▲"
+        SOURCE_DOWN_DIRECT -> "▼"
+        SOURCE_DOUBLE_DOWN_BACK -> "▼▼"
         SOURCE_SELECT_49 -> "SEL"
         else -> source
     }
@@ -497,13 +637,14 @@ class XmaxDashController(
 
     private fun onOtherNativeSelectCommand(serviceType: Int) {
         val now = nowMs()
+        val strings = stringsProvider()
         val name = ServiceType.nameOf(serviceType)
         Logger.d("xmax-dash: native-select svc=$serviceType($name)")
         val shortLabel = when (serviceType) {
-            ServiceType.APP_GO_HOME_REQUEST -> "Go Home"
-            ServiceType.APP_GO_OFFICE_REQUEST -> "Go Office"
-            ServiceType.APP_SKIP_NEXT_WAYPOINT_REQUEST -> "Skip Waypoint"
-            ServiceType.APP_START_ROUTE_REQUEST -> "Start Route"
+            ServiceType.APP_GO_HOME_REQUEST -> strings.nativeGoHome
+            ServiceType.APP_GO_OFFICE_REQUEST -> strings.nativeGoOffice
+            ServiceType.APP_SKIP_NEXT_WAYPOINT_REQUEST -> strings.nativeSkipWaypoint
+            ServiceType.APP_START_ROUTE_REQUEST -> strings.nativeStartRoute
             else -> name
         }
         _state.update { current ->
@@ -514,26 +655,34 @@ class XmaxDashController(
                     kind = XmaxFeedbackKind.DIAGNOSTIC,
                     expiresAtMs = now + feedbackDurationMs,
                 ),
-                pendingRockAnchor = null,
-                pendingRockAtMs = null,
                 version = current.version + 1,
             )
         }
     }
 
-    private sealed class PendingConfirmation {
-        data class LauncherItem(val item: XmaxMenuItem, val snapshot: XmaxDashState) : PendingConfirmation()
-        data class SpotifyControl(val action: XmaxSpotifyAction, val snapshot: XmaxDashState) : PendingConfirmation()
-    }
-
     companion object {
-        const val DEFAULT_ROCK_CONFIRM_WINDOW_MS = 450L
         const val DEFAULT_FEEDBACK_DURATION_MS = 2500L
-        const val SOURCE_ROCK_CONFIRM = "ROCK_CONFIRM"
+        const val DEFAULT_SPOTIFY_BACK_DOUBLE_TAP_WINDOW_MS = 380L
+        const val CADENCE_BURST_MAX_GAP_MS = 600L
+        const val SOURCE_UP_CONFIRM = "UP_CONFIRM"
+        const val SOURCE_UP_DIRECT = "UP_DIRECT"
+        const val SOURCE_DOWN_DIRECT = "DOWN_DIRECT"
+        const val SOURCE_DOUBLE_DOWN_BACK = "DOUBLE_DOWN_BACK"
         const val SOURCE_SELECT_49 = "SELECT_49"
 
+        private val debounceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        private fun defaultScheduleDelayed(delayMs: Long, block: () -> Unit): () -> Unit {
+            val job = debounceScope.launch {
+                delay(delayMs)
+                block()
+            }
+            return { job.cancel() }
+        }
+
         val DEFAULT_ACTION_EXECUTOR: XmaxActionExecutor = XmaxActionExecutor { item, _ ->
-            XmaxActionOutcome.Success(item.label.uppercase(), "Opening on phone")
+            val strings = AppStrings.current()
+            XmaxActionOutcome.Success(item.label.uppercase(), strings.tftLiveMapOpeningSubtitle)
         }
     }
 }

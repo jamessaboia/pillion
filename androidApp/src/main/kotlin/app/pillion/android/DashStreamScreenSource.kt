@@ -29,6 +29,8 @@ class DashStreamScreenSource(
     dpi: Int = DashDpi.DEFAULT,
     private val margins: DashMargins = DashMargins(),
     private val marginColor: DashMarginColor = DashMarginColor.Black,
+    private val preferredVirtualWidth: Int? = null,
+    private val preferredQuality: Int? = null,
 ) : ScreenSource {
     private val appContext = context.applicationContext
     private val sessionDpi = DashDpi.snap(dpi)
@@ -40,6 +42,7 @@ class DashStreamScreenSource(
     @Volatile private var receiveSeq: Long = 0
     @Volatile private var staleLogged = false
     @Volatile private var desiredComponent: String? = null
+    @Volatile private var desiredKeepPanel = false
     @Volatile private var explicitDemote = false
     private val gate = DashFrameGate()
     private val stateLock = Any()
@@ -145,24 +148,45 @@ class DashStreamScreenSource(
         request?.let(::sendSize)
     }
 
+    private fun sizeCommandLine(request: DashSizeRequest): String {
+        val base = "SIZE ${request.width} ${request.height} ${request.revision} $sessionDpi ${margins.left} ${margins.bottom} ${marginColor.name}"
+        return when {
+            preferredVirtualWidth != null && preferredQuality != null -> "$base $preferredVirtualWidth $preferredQuality\n"
+            preferredVirtualWidth != null -> "$base $preferredVirtualWidth\n"
+            else -> "$base\n"
+        }
+    }
+
     private fun sendSize(request: DashSizeRequest) {
-        send("SIZE ${request.width} ${request.height} ${request.revision} $sessionDpi ${margins.left} ${margins.bottom} ${marginColor.name}\n")
+        send(sizeCommandLine(request))
     }
 
     /** Incremented only after a size-validated helper JPEG is received. */
     fun receivedFrameSequence(): Long = receiveSeq
 
-    /** Tell the helper to move the foreground app onto the dash display and start encoding. */
-    fun promote(component: String) {
+    /** Returns true when the loopback TCP link to [DashServer] is connected. */
+    fun isConnected(): Boolean = socket != null
+
+    /** Tell the helper to move the target app onto the dash display and start encoding. */
+    fun promote(component: String, keepPanel: Boolean = false) {
         synchronized(stateLock) { latest = null }
         desiredComponent = component
+        desiredKeepPanel = keepPanel
         explicitDemote = false
-        send("PROMOTE $component\n")
+        val suffix = if (keepPanel) " KEEP_PANEL" else ""
+        send("PROMOTE $component$suffix\n")
+    }
+
+    /** Turn off the phone's physical display while keeping the already-promoted virtual display awake. */
+    fun blankMainPanel() {
+        desiredKeepPanel = false
+        send("PANEL_OFF\n")
     }
 
     /** Tell the helper to move the app back to the phone and stop encoding. */
     fun demote() {
         desiredComponent = null
+        desiredKeepPanel = false
         explicitDemote = true
         latest = null
         send("DEMOTE\n")
@@ -191,13 +215,14 @@ class DashStreamScreenSource(
             latest = null
             gate.reconnect()
         }
-        request?.let { send(s, "SIZE ${it.width} ${it.height} ${it.revision} $sessionDpi ${margins.left} ${margins.bottom} ${marginColor.name}\n") }
+        request?.let { send(s, sizeCommandLine(it)) }
         val component = desiredComponent
         if (component == null) {
             if (explicitDemote) send(s, "DEMOTE\n")
         } else {
-            Log.d(TAG, "dash stream: syncing pending PROMOTE $component")
-            send(s, "PROMOTE $component\n")
+            val suffix = if (desiredKeepPanel) " KEEP_PANEL" else ""
+            Log.d(TAG, "dash stream: syncing pending PROMOTE $component$suffix")
+            send(s, "PROMOTE $component$suffix\n")
         }
     }
 

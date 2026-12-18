@@ -137,6 +137,7 @@ class MainActivity : ComponentActivity() {
                 xmaxLiveController = CaptureService.xmaxController,
                 xmaxMediaAccessGranted = xmaxMediaAccessGranted,
                 onOpenMediaAccessSettings = { XmaxMediaSessionBridge.openNotificationAccessSettings(this) },
+                onOpenAppInfoSettings = { XmaxMediaSessionBridge.openAppInfoSettings(this) },
                 xmaxPreviewBattery = xmaxPreviewBattery,
                 xmaxPreviewNowPlaying = xmaxPreviewNowPlaying,
                 xmaxPreviewNavigation = XmaxMediaNotificationListener.activeNavigation,
@@ -231,6 +232,10 @@ class MainActivity : ComponentActivity() {
             .putExtra(CaptureService.EXTRA_XMAX_DASH_ENABLED, true)
             .putExtra(CaptureService.EXTRA_QUALITY, settings.quality)
             .putExtra(CaptureService.EXTRA_MAX_FPS, settings.maxFps)
+            .putExtra(CaptureService.EXTRA_DASH_WIDTH, settings.dashResolution.width)
+            .putExtra(CaptureService.EXTRA_DASH_HEIGHT, settings.dashResolution.height)
+            .putExtra(CaptureService.EXTRA_DASH_DPI, settings.dashDpi)
+            .putExtra(CaptureService.EXTRA_DASH_CONFIGURED, settingsStore.dashEnabled())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
         else startService(intent)
     }

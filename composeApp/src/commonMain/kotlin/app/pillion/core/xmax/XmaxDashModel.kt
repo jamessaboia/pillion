@@ -1,5 +1,8 @@
 package app.pillion.core.xmax
 
+import app.pillion.core.i18n.AppStrings
+import app.pillion.core.i18n.Strings
+
 /** Canonical launcher apps supported by XMAX Dash. */
 enum class XmaxAppId {
     GOOGLE_MAPS,
@@ -7,29 +10,20 @@ enum class XmaxAppId {
     SPOTIFY,
 }
 
-/** Active right-hand deck shown on the XMAX Dash Coolwalk cockpit. */
+/** Active presentation mode of the XMAX Dash cockpit. */
 enum class XmaxDeckMode {
     LAUNCHER,
     SPOTIFY_DECK,
+    LIVE_MAP,
 }
 
-/** Vertical actions inside the dedicated screen-off Spotify Controls Deck. */
-enum class XmaxSpotifyAction(
-    val label: String,
-    val subtitle: String,
-) {
-    TOGGLE_PLAY_PAUSE("Play / Pause", "Spotify"),
-    NEXT("Next Track", "Skip forward"),
-    PREVIOUS("Prev Track", "Previous song"),
-    BACK("Back", "Launcher"),
+/** Media transport actions supported by the 1-click Spotify Controls Deck. */
+enum class XmaxSpotifyAction {
+    NEXT,
+    TOGGLE_PLAY_PAUSE,
+    PREVIOUS,
+    BACK,
 }
-
-val SPOTIFY_DECK_ACTIONS: List<XmaxSpotifyAction> = listOf(
-    XmaxSpotifyAction.TOGGLE_PLAY_PAUSE,
-    XmaxSpotifyAction.NEXT,
-    XmaxSpotifyAction.PREVIOUS,
-    XmaxSpotifyAction.BACK,
-)
 
 /** High-contrast geometric vector maneuver arrows rendered in the TBT Hero Card. */
 enum class XmaxManeuverIcon {
@@ -112,7 +106,7 @@ sealed class XmaxActionOutcome {
     data class Warning(val title: String, val subtitle: String) : XmaxActionOutcome()
 }
 
-/** Seam isolating platform side-effects (Spotify transport, app launch) from [XmaxDashController]. */
+/** Seam isolating platform side-effects (Spotify transport, Live Map promotion) from [XmaxDashController]. */
 fun interface XmaxActionExecutor {
     fun execute(item: XmaxMenuItem, state: XmaxDashState): XmaxActionOutcome
 
@@ -120,12 +114,13 @@ fun interface XmaxActionExecutor {
         defaultSpotifyActionOutcome(action, state)
 }
 
-/** Immutable state snapshot rendered by XmaxDashRenderer and XmaxPreviewScreen. */
+/** Immutable state snapshot rendered by XmaxDashRenderer, XmaxHybridScreenSource, and XmaxPreviewScreen. */
 data class XmaxDashState(
     val items: List<XmaxMenuItem> = defaultXmaxMenuItems(),
     val selectedIndex: Int = 0,
     val deckMode: XmaxDeckMode = XmaxDeckMode.LAUNCHER,
-    val spotifySelectedIndex: Int = 0,
+    val activeLiveMapApp: XmaxAppId? = null,
+    val liveMapReady: Boolean = false,
     val speed: XmaxSpeedReading? = null,
     val battery: XmaxPhoneBattery? = null,
     val nowPlaying: XmaxNowPlaying? = null,
@@ -135,14 +130,9 @@ data class XmaxDashState(
     val isPreview: Boolean = false,
     val activeFeedback: XmaxActionFeedback? = null,
     val version: Long = 0L,
-    internal val pendingRockAnchor: Int? = null,
-    internal val pendingRockAtMs: Long? = null,
 ) {
     val selectedItem: XmaxMenuItem?
         get() = items.getOrNull(selectedIndex)
-
-    val selectedSpotifyAction: XmaxSpotifyAction
-        get() = SPOTIFY_DECK_ACTIONS[spotifySelectedIndex.coerceIn(0, SPOTIFY_DECK_ACTIONS.lastIndex)]
 }
 
 const val PKG_GOOGLE_MAPS = "com.google.android.apps.maps"
@@ -153,25 +143,28 @@ const val DEFAULT_XMAX_ROAD_BAR_TEXT = "XMAX Dash"
 private const val MAX_PLAUSIBLE_SPEED = 350
 
 /** Builds the default launcher items using the set of installed package names on the phone. */
-fun defaultXmaxMenuItems(installedPackages: Set<String> = emptySet()): List<XmaxMenuItem> = listOf(
+fun defaultXmaxMenuItems(
+    installedPackages: Set<String> = emptySet(),
+    strings: Strings = AppStrings.current(),
+): List<XmaxMenuItem> = listOf(
     XmaxMenuItem(
         id = XmaxAppId.GOOGLE_MAPS,
         label = "Google Maps",
-        subtitle = "Navigation",
+        subtitle = strings.tftNavigationSubtitle,
         packageName = PKG_GOOGLE_MAPS,
         installed = PKG_GOOGLE_MAPS in installedPackages,
     ),
     XmaxMenuItem(
         id = XmaxAppId.WAZE,
         label = "Waze",
-        subtitle = "Navigation",
+        subtitle = strings.tftNavigationSubtitle,
         packageName = PKG_WAZE,
         installed = PKG_WAZE in installedPackages,
     ),
     XmaxMenuItem(
         id = XmaxAppId.SPOTIFY,
         label = "Spotify",
-        subtitle = "Music Controls",
+        subtitle = strings.tftMusicControlsSubtitle,
         packageName = PKG_SPOTIFY,
         installed = PKG_SPOTIFY in installedPackages,
     ),
@@ -181,17 +174,18 @@ fun defaultXmaxMenuItems(installedPackages: Set<String> = emptySet()): List<Xmax
 fun defaultSpotifyActionOutcome(
     action: XmaxSpotifyAction,
     state: XmaxDashState,
+    strings: Strings = AppStrings.current(),
 ): XmaxActionOutcome {
     val np = state.nowPlaying
     return when (action) {
         XmaxSpotifyAction.TOGGLE_PLAY_PAUSE -> when {
-            np == null -> XmaxActionOutcome.Success("SPOTIFY", "Play/Pause sent")
-            np.isPlaying -> XmaxActionOutcome.Success("PAUSED", np.title)
-            else -> XmaxActionOutcome.Success("PLAYING", np.title)
+            np == null -> XmaxActionOutcome.Success("SPOTIFY", strings.spotifyPlayPauseSent)
+            np.isPlaying -> XmaxActionOutcome.Success(strings.tftPaused, np.title)
+            else -> XmaxActionOutcome.Success(strings.tftPlaying, np.title)
         }
-        XmaxSpotifyAction.NEXT -> XmaxActionOutcome.Success("NEXT TRACK", np?.title ?: "Spotify")
-        XmaxSpotifyAction.PREVIOUS -> XmaxActionOutcome.Success("PREV TRACK", np?.title ?: "Spotify")
-        XmaxSpotifyAction.BACK -> XmaxActionOutcome.Success("LAUNCHER", "")
+        XmaxSpotifyAction.NEXT -> XmaxActionOutcome.Success(strings.spotifyNextTrackUpper, np?.title ?: "Spotify")
+        XmaxSpotifyAction.PREVIOUS -> XmaxActionOutcome.Success(strings.spotifyPrevTrackUpper, np?.title ?: "Spotify")
+        XmaxSpotifyAction.BACK -> XmaxActionOutcome.Success(strings.feedbackLauncher, "")
     }
 }
 

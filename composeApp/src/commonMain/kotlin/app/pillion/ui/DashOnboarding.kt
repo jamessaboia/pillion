@@ -50,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import app.pillion.core.DashSetup
 import app.pillion.core.DashStage
+import app.pillion.core.i18n.AppStrings
+import app.pillion.core.i18n.Strings
 import app.pillion.resources.Res
 import app.pillion.resources.dash_step_dialog
 import app.pillion.resources.dash_step_toggle
@@ -71,6 +73,7 @@ internal fun DashOnboarding(
     onFinish: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val strings = AppStrings.current()
     val state by dash.state.collectAsState()
     var step by remember { mutableStateOf(0) }
     var code by remember { mutableStateOf("") }
@@ -80,60 +83,52 @@ internal fun DashOnboarding(
         when (step) {
             0 -> Page(
                 hero = { IconHero(Icons.Filled.TwoWheeler) },
-                title = "Your nav, on the dash",
-                subtitle = "Keep your maps app on the bike screen — in landscape, with your phone " +
-                    "screen off. Unlike mirroring, the dash shows only your app and your phone stays free.",
+                title = strings.dashOnboardStep0Title,
+                subtitle = strings.dashOnboardStep0Sub,
                 step = 0,
-                primary = "Get started" to { step = 1 },
-                secondary = "Maybe later" to onOptOut,
+                primary = strings.dashOnboardGetStarted to { step = 1 },
+                secondary = strings.dashOnboardMaybeLater to onOptOut,
             )
             1 -> Page(
                 hero = { ScreenshotHero(Res.drawable.dash_step_toggle) },
-                title = "Turn on Wireless debugging",
-                subtitle = "In Settings → System → Developer options, switch on Wireless debugging. " +
-                    "Pillion will keep a notification open so you can enter the pairing code without " +
-                    "leaving Settings.",
+                title = strings.dashOnboardStep1Title,
+                subtitle = strings.dashOnboardStep1Sub,
                 step = 1,
-                primary = "Open settings" to {
+                primary = strings.dashOnboardOpenSettings to {
                     dash.startPairingAssistant()
                     dash.openWirelessDebuggingSettings()
                     step = 2
                 },
-                secondary = "Back" to { step = 0 },
+                secondary = strings.dashOnboardBack to { step = 0 },
             )
             2 -> Page(
                 hero = { ScreenshotHero(Res.drawable.dash_step_dialog) },
-                title = "Pair with the code",
-                subtitle = "In Wireless debugging, tap \"Pair device with pairing code\" and keep that " +
-                    "dialog open. Pull down notifications, tap Pillion's \"Enter code\", and type only " +
-                    "the 6-digit code. If Pillion asks for the port too, type both like \"35465 854874\".",
+                title = strings.dashOnboardStep2Title,
+                subtitle = strings.dashOnboardStep2Sub,
                 step = 2,
-                primary = (if (state.stage == DashStage.Connected) "Next" else "Pair") to {
+                primary = (if (state.stage == DashStage.Connected) strings.dashOnboardNext else strings.dashOnboardPair) to {
                     if (state.stage == DashStage.Connected) step = 3
                     else dash.pair(code.trim())
                 },
-                secondary = "Open settings again" to {
+                secondary = strings.dashOnboardOpenSettingsAgain to {
                     dash.startPairingAssistant()
                     dash.openWirelessDebuggingSettings()
                 },
             ) {
                 Spacer(Modifier.height(20.dp))
                 OutlinedTextField(
-                    code, { code = it }, label = { Text("Code, or port and code") }, singleLine = true,
+                    code, { code = it }, label = { Text(strings.dashOnboardCodeLabel) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                PairProgress(state.stage, state.message)
+                PairProgress(state.stage, state.message, strings)
             }
             else -> Page(
                 hero = { IconHero(Icons.Filled.CheckCircle) },
-                title = "You're all set",
-                subtitle = "Open your nav app and start Pillion as usual. While you ride with the phone " +
-                    "unlocked it mirrors your screen — lock the phone and your nav automatically stays " +
-                    "on the dash, screen off. Keep Wi-Fi available for setup; after that it works " +
-                    "without Wi-Fi until the phone restarts.",
+                title = strings.dashOnboardStep3Title,
+                subtitle = strings.dashOnboardStep3Sub,
                 step = 3,
-                primary = "Done" to onFinish,
+                primary = strings.dashOnboardDone to onFinish,
             )
         }
         IconButton(
@@ -142,7 +137,7 @@ internal fun DashOnboarding(
         ) {
             Icon(
                 Icons.Filled.Close,
-                contentDescription = "Close setup",
+                contentDescription = strings.dashOnboardCloseCd,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -239,11 +234,11 @@ private fun PageDots(current: Int, total: Int) {
 }
 
 @Composable
-private fun PairProgress(stage: DashStage, message: String?) {
+private fun PairProgress(stage: DashStage, message: String?, strings: Strings) {
     val (text, color) = when (stage) {
-        DashStage.Pairing, DashStage.Connecting -> "Pairing…" to MaterialTheme.colorScheme.onSurfaceVariant
-        DashStage.Connected -> "✅ Connected" to MaterialTheme.colorScheme.primary
-        DashStage.Error -> "⚠ ${message ?: "Pairing failed — check the code and try again"}" to MaterialTheme.colorScheme.error
+        DashStage.Pairing, DashStage.Connecting -> strings.dashOnboardPairing to MaterialTheme.colorScheme.onSurfaceVariant
+        DashStage.Connected -> strings.dashOnboardConnected to MaterialTheme.colorScheme.primary
+        DashStage.Error -> "⚠ ${message ?: strings.dashOnboardPairFailed}" to MaterialTheme.colorScheme.error
         else -> return
     }
     Spacer(Modifier.height(12.dp))

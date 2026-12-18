@@ -1,5 +1,6 @@
 package app.pillion.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,16 +23,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,12 +50,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.pillion.core.CastMode
+import app.pillion.core.MirrorState
+import app.pillion.core.UpdateInfo
+import app.pillion.core.i18n.AppStrings
+import app.pillion.core.i18n.Strings
 import app.pillion.resources.Res
 import app.pillion.resources.app_icon
 import org.jetbrains.compose.resources.painterResource
-import app.pillion.core.MirrorState
-import app.pillion.core.CastMode
-import app.pillion.core.UpdateInfo
 
 @Composable
 internal fun HomeScreen(
@@ -62,27 +74,32 @@ internal fun HomeScreen(
     onOpenXmaxPreview: (() -> Unit)? = null,
     xmaxMediaAccessGranted: Boolean = true,
     onOpenMediaAccessSettings: (() -> Unit)? = null,
+    onOpenAppInfoSettings: (() -> Unit)? = null,
+    onOpenDashSetup: (() -> Unit)? = null,
     showDash: Boolean = false,
     dashReady: Boolean = false,
     onStartDash: () -> Unit = {},
     onStopDash: () -> Unit = {},
 ) {
+    val strings = AppStrings.current()
+    var showRestrictedAccessDialog by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier.fillMaxSize()
             .safeDrawingPadding()
-            .padding(horizontal = 28.dp, vertical = 14.dp),
+            .padding(horizontal = 24.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (update != null) {
-            UpdateReminder(update.version, onClick = onOpenSettings)
+            UpdateReminder(strings.homeUpdateAvailablePrefix + update.version, onClick = onOpenSettings)
             Spacer(Modifier.height(12.dp))
         }
         Box(Modifier.fillMaxWidth()) {
-            Box(Modifier.align(Alignment.TopCenter)) { Wordmark(bikeName) }
+            Box(Modifier.align(Alignment.TopCenter)) { Wordmark(bikeName, strings.homeTagline) }
             IconButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.TopEnd)) {
                 Icon(
                     Icons.Filled.Settings,
-                    contentDescription = "Settings",
+                    contentDescription = strings.homeSettingsCd,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -93,11 +110,25 @@ internal fun HomeScreen(
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    ConnectGuide()
+                    if (showXmaxDash) {
+                        XmaxReadinessCard(
+                            strings = strings,
+                            mediaAccessGranted = xmaxMediaAccessGranted,
+                            liveMapReady = dashReady,
+                            onSetupMediaAccess = if (onOpenMediaAccessSettings != null) {
+                                { showRestrictedAccessDialog = true }
+                            } else {
+                                null
+                            },
+                            onSetupLiveMap = onOpenDashSetup,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    ConnectGuide(strings)
                 }
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    StatusDisplay(state)
+                    StatusDisplay(state, strings)
                 }
             }
         }
@@ -114,6 +145,7 @@ internal fun HomeScreen(
                     castMode = castMode,
                     buttonMode = CastMode.XMAX_DASH,
                     label = "XMAX Dash",
+                    strings = strings,
                     modifier = Modifier.weight(1f),
                 )
                 if (onOpenXmaxPreview != null) {
@@ -122,59 +154,233 @@ internal fun HomeScreen(
                         modifier = Modifier.height(52.dp),
                         shape = RoundedCornerShape(16.dp),
                     ) {
-                        Text("Preview", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-            if (!xmaxMediaAccessGranted && onOpenMediaAccessSettings != null) {
-                Spacer(Modifier.height(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenMediaAccessSettings),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            "Enable Spotify Media Access (Now Playing & Play/Pause)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Text(strings.homePreviewButton, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
             Spacer(Modifier.height(10.dp))
         }
         PrimaryButton(
-            state,
-            onStart,
-            onStop,
-            castMode,
-            CastMode.MIRROR,
-            "Mirror screen",
+            state = state,
+            onStart = onStart,
+            onStop = onStop,
+            castMode = castMode,
+            buttonMode = CastMode.MIRROR,
+            label = strings.homeMirrorScreenLabel,
+            strings = strings,
             standalone = !showDash && !showXmaxDash,
         )
         if (showDash) {
             Spacer(Modifier.height(10.dp))
-            Text(if (dashReady) "Virtual Display" else "Set up Virtual Display in Settings", style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (dashReady) strings.homeVirtualDisplayLabel else strings.homeSetupVdInSettings,
+                style = MaterialTheme.typography.bodySmall,
+            )
             Spacer(Modifier.height(6.dp))
-            PrimaryButton(state, onStartDash, onStopDash, castMode, CastMode.DASH, "Virtual Display", dashReady)
+            PrimaryButton(
+                state = state,
+                onStart = onStartDash,
+                onStop = onStopDash,
+                castMode = castMode,
+                buttonMode = CastMode.DASH,
+                label = strings.homeVirtualDisplayLabel,
+                strings = strings,
+                available = dashReady,
+            )
+        }
+    }
+
+    if (showRestrictedAccessDialog && onOpenMediaAccessSettings != null) {
+        NotificationAccessGuideDialog(
+            strings = strings,
+            onOpenNotificationAccess = {
+                showRestrictedAccessDialog = false
+                onOpenMediaAccessSettings()
+            },
+            onOpenAppInfo = onOpenAppInfoSettings?.let { openAppInfo ->
+                {
+                    showRestrictedAccessDialog = false
+                    openAppInfo()
+                }
+            },
+            onDismiss = { showRestrictedAccessDialog = false },
+        )
+    }
+}
+
+@Composable
+internal fun NotificationAccessGuideDialog(
+    strings: Strings,
+    onOpenNotificationAccess: () -> Unit,
+    onOpenAppInfo: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                strings.restrictedDialogTitle,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    strings.restrictedDialogBody,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0x26F59E0B),
+                    border = BorderStroke(1.dp, Color(0x88F59E0B)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            strings.restrictedDialogTipTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF59E0B),
+                        )
+                        Text(
+                            strings.restrictedDialogTipBody,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Button(
+                    onClick = onOpenNotificationAccess,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(strings.restrictedDialogOpenNotifBtn, fontWeight = FontWeight.SemiBold)
+                }
+                if (onOpenAppInfo != null) {
+                    OutlinedButton(
+                        onClick = onOpenAppInfo,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(strings.restrictedDialogOpenAppInfoBtn)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.restrictedDialogCloseBtn)
+            }
+        },
+    )
+}
+
+@Composable
+private fun XmaxReadinessCard(
+    strings: Strings,
+    mediaAccessGranted: Boolean,
+    liveMapReady: Boolean,
+    onSetupMediaAccess: (() -> Unit)?,
+    onSetupLiveMap: (() -> Unit)?,
+) {
+    val needsAttention = !mediaAccessGranted || !liveMapReady
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (needsAttention) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(
+            width = if (needsAttention) 1.5.dp else 1.dp,
+            color = if (needsAttention) Color(0xAAF59E0B) else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                strings.xmaxChecklistTitle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(8.dp))
+            ReadinessRow(
+                title = strings.xmaxNotifTitle,
+                subtitle = if (mediaAccessGranted) strings.xmaxNotifGrantedSub else strings.xmaxNotifMissingSub,
+                ready = mediaAccessGranted,
+                okLabel = strings.xmaxBadgeOk,
+                actionLabel = strings.xmaxActionEnable,
+                onAction = onSetupMediaAccess,
+            )
+            if (onSetupLiveMap != null) {
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Spacer(Modifier.height(8.dp))
+                ReadinessRow(
+                    title = strings.xmaxLiveMapTitle,
+                    subtitle = if (liveMapReady) strings.xmaxLiveMapReadySub else strings.xmaxLiveMapMissingSub,
+                    ready = liveMapReady,
+                    okLabel = strings.xmaxBadgeOk,
+                    actionLabel = strings.xmaxActionSetup,
+                    onAction = onSetupLiveMap,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun UpdateReminder(version: String, onClick: () -> Unit) {
+private fun ReadinessRow(
+    title: String,
+    subtitle: String,
+    ready: Boolean,
+    okLabel: String,
+    actionLabel: String,
+    onAction: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .let { mod -> if (onAction != null) mod.clickable(onClick = onAction) else mod },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        if (ready) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0x2216A34A),
+            ) {
+                Text(
+                    okLabel,
+                    color = Color(0xFF16A34A),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        } else if (onAction != null) {
+            FilledTonalButton(
+                onClick = onAction,
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(actionLabel, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateReminder(text: String, onClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
@@ -186,7 +392,7 @@ private fun UpdateReminder(version: String, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                "Update available — $version",
+                text,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
@@ -202,7 +408,7 @@ private fun UpdateReminder(version: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Wordmark(bikeName: String) {
+private fun Wordmark(bikeName: String, tagline: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Image(
             painter = painterResource(Res.drawable.app_icon),
@@ -217,7 +423,7 @@ private fun Wordmark(bikeName: String) {
             letterSpacing = 0.5.sp,
         )
         Text(
-            "your screen, on the bike dash",
+            tagline,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -232,7 +438,7 @@ private fun Wordmark(bikeName: String) {
 }
 
 @Composable
-private fun StatusDisplay(state: MirrorState) {
+private fun StatusDisplay(state: MirrorState, strings: Strings) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         when (state) {
             MirrorState.Idle -> Unit
@@ -243,7 +449,7 @@ private fun StatusDisplay(state: MirrorState) {
                     modifier = Modifier.size(34.dp),
                 )
                 Spacer(Modifier.height(16.dp))
-                Text("Connecting to dash…", style = MaterialTheme.typography.titleMedium)
+                Text(strings.homeConnecting, style = MaterialTheme.typography.titleMedium)
             }
             is MirrorState.Streaming -> {
                 Text(
@@ -260,7 +466,7 @@ private fun StatusDisplay(state: MirrorState) {
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "mirroring • ${state.kbPerFrame} KB per frame",
+                    "${strings.homeMirroringKbPrefix}${state.kbPerFrame}${strings.homeMirroringKbSuffix}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -268,10 +474,10 @@ private fun StatusDisplay(state: MirrorState) {
             MirrorState.Broadcasting -> {
                 StatusDot(MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(14.dp))
-                Text("Broadcasting", style = MaterialTheme.typography.titleMedium)
+                Text(strings.homeBroadcasting, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Open Waze or Google Maps — it's on your dash.",
+                    strings.homeBroadcastingHint,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -280,7 +486,7 @@ private fun StatusDisplay(state: MirrorState) {
             is MirrorState.Error -> {
                 StatusDot(MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(14.dp))
-                Text("Disconnected", style = MaterialTheme.typography.titleMedium)
+                Text(strings.homeDisconnected, style = MaterialTheme.typography.titleMedium)
                 Text(
                     state.message,
                     style = MaterialTheme.typography.bodyMedium,
@@ -298,21 +504,21 @@ private fun StatusDot(color: Color) {
 }
 
 @Composable
-private fun ConnectGuide() {
+private fun ConnectGuide(strings: Strings) {
     val steps = listOf(
-        "Pair your phone with the bike in your Bluetooth settings (one time only).",
-        "Mount the phone in landscape and turn on auto-rotate, so the map fills the dash.",
-        "On the bike, switch the dash to Navigation mode.",
-        "Tap Start mirroring, then choose \"Entire screen\" and allow capture.",
-        "Open Waze or Google Maps — it appears on your dash.",
+        strings.homeGuideStep1,
+        strings.homeGuideStep2,
+        strings.homeGuideStep3,
+        strings.homeGuideStep4,
+        strings.homeGuideStep5,
     )
     Column(Modifier.fillMaxWidth()) {
         Text(
-            "Before you ride",
+            strings.homeBeforeYouRide,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         steps.forEachIndexed { index, step -> StepRow(index + 1, step) }
     }
 }
@@ -320,21 +526,21 @@ private fun ConnectGuide() {
 @Composable
 private fun StepRow(number: Int, text: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Box(
-            modifier = Modifier.size(26.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+            modifier = Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 "$number",
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimary,
             )
         }
-        Spacer(Modifier.size(14.dp))
+        Spacer(Modifier.size(12.dp))
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
@@ -352,6 +558,7 @@ private fun PrimaryButton(
     castMode: CastMode,
     buttonMode: CastMode,
     label: String,
+    strings: Strings,
     available: Boolean = true,
     standalone: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth(),
@@ -368,7 +575,7 @@ private fun PrimaryButton(
         ),
     ) {
         Text(
-            if (active) "Stop $label" else "Start $label",
+            if (active) "${strings.homeStopPrefix}$label" else "${strings.homeStartPrefix}$label",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )

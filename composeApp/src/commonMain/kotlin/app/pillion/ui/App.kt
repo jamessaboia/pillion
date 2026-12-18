@@ -28,6 +28,7 @@ import app.pillion.core.UpdateInfo
 import app.pillion.core.WifiLink
 import app.pillion.core.headunit.HeadUnitProfile
 import app.pillion.core.headunit.HeadUnitRegistry
+import app.pillion.core.i18n.AppStrings
 import app.pillion.core.xmax.XmaxActionExecutor
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDashState
@@ -60,6 +61,7 @@ fun App(
     xmaxLiveController: StateFlow<XmaxDashController?> = MutableStateFlow(null),
     xmaxMediaAccessGranted: StateFlow<Boolean> = MutableStateFlow(false),
     onOpenMediaAccessSettings: (() -> Unit)? = null,
+    onOpenAppInfoSettings: (() -> Unit)? = null,
     xmaxPreviewBattery: StateFlow<XmaxPhoneBattery?> = MutableStateFlow(null),
     xmaxPreviewNowPlaying: StateFlow<XmaxNowPlaying?> = MutableStateFlow(null),
     xmaxPreviewNavigation: StateFlow<XmaxNavGuidance?> = MutableStateFlow(null),
@@ -102,6 +104,7 @@ fun App(
             XmaxDashController(
                 initialItems = xmaxInstalledItems,
                 isPreview = true,
+                initialLiveMapReady = settingsStore?.dashEnabled() ?: false,
                 actionExecutor = xmaxPreviewActionExecutor ?: XmaxDashController.DEFAULT_ACTION_EXECUTOR,
             )
         }
@@ -118,6 +121,9 @@ fun App(
             localPreviewController.updateNavigation(previewNavigation)
         }
         var dashEnabled by remember { mutableStateOf(settingsStore?.dashEnabled() ?: false) }
+        LaunchedEffect(dashEnabled, localPreviewController) {
+            localPreviewController.setLiveMapReady(dashEnabled)
+        }
         var dashResolution by remember { mutableStateOf(settingsStore?.dashResolution() ?: DashResolution.DEFAULT) }
         var dashDpi by remember { mutableStateOf(settingsStore?.dashDpi() ?: DashDpi.DEFAULT) }
         var dashMargins by remember { mutableStateOf(settingsStore?.dashMargins() ?: DashMargins()) }
@@ -142,12 +148,14 @@ fun App(
             }
         }
 
+        val strings = AppStrings.current()
         if (showXmaxPreview && renderXmaxPreview != null) {
             XmaxPreviewScreen(
                 controller = liveXmaxController ?: localPreviewController,
                 isLiveSession = liveXmaxController != null,
                 mediaAccessGranted = mediaAccessGranted,
                 onOpenMediaAccessSettings = onOpenMediaAccessSettings,
+                onOpenAppInfoSettings = onOpenAppInfoSettings,
                 realBattery = previewBattery,
                 realNowPlaying = previewNowPlaying,
                 realNavigation = previewNavigation,
@@ -221,7 +229,7 @@ fun App(
                 showXmaxDash = onStartXmaxDash != null && !profile.requiresUsb,
                 onStartXmaxDash = {
                     dashStartError = null
-                    onStartXmaxDash?.invoke(MirrorSettings(quality, maxFps, dashResolution))
+                    onStartXmaxDash?.invoke(MirrorSettings(quality, maxFps, dashResolution, dashDpi, dashMargins, dashMarginColor))
                 },
                 onStopXmaxDash = { onStopXmaxDash?.invoke() },
                 onOpenXmaxPreview = if (renderXmaxPreview != null && !profile.requiresUsb) {
@@ -231,13 +239,19 @@ fun App(
                 },
                 xmaxMediaAccessGranted = mediaAccessGranted,
                 onOpenMediaAccessSettings = onOpenMediaAccessSettings,
+                onOpenAppInfoSettings = onOpenAppInfoSettings,
+                onOpenDashSetup = if (dashSetup != null) {
+                    { showDashOnboarding = true }
+                } else {
+                    null
+                },
                 showDash = onStartDash != null && !profile.requiresUsb,
                 dashReady = dashEnabled,
                 onStartDash = {
                     if (dashAppPackage == null) {
-                        dashStartError = "Select an app to display in Settings before starting Virtual Display."
+                        dashStartError = strings.homeDashSelectAppError
                     } else if (dashApps.none { it.packageName == dashAppPackage }) {
-                        dashStartError = "The selected app is unavailable. Choose another app in Settings."
+                        dashStartError = strings.homeDashUnavailableAppError
                     } else {
                         dashStartError = null
                         onStartDash?.invoke(MirrorSettings(quality, maxFps, dashResolution, dashDpi, dashMargins, dashMarginColor))

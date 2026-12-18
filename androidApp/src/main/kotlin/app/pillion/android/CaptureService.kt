@@ -49,13 +49,16 @@ class CaptureService : Service() {
     private var engine: MirrorEngine? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var dashEnabled = false
+    private var dashHelperActive = false
     private var dashSource: DashStreamScreenSource? = null
     private var dashModeSource: DashModeScreenSource? = null
+    private var xmaxHybridSource: XmaxHybridScreenSource? = null
     private var xmaxBatteryMonitor: XmaxBatteryMonitor? = null
     private var xmaxMediaBridge: XmaxMediaSessionBridge? = null
     private var screenReceiver: BroadcastReceiver? = null
     @Volatile private var dashPromotedAtMs = 0L
     @Volatile private var dashSawLockedKeyguard = false
+    @Volatile private var xmaxPanelBlanked = false
     @Volatile private var promotionGeneration = 0L
     private var dashTarget: String? = null
     private var ownsSession = false
@@ -84,7 +87,13 @@ class CaptureService : Service() {
         val quality = intent?.getIntExtra(EXTRA_QUALITY, 40) ?: 40
         val fps = intent?.getIntExtra(EXTRA_MAX_FPS, 15) ?: 15
         when {
-            xmaxDashEnabled -> startXmaxDashSession(fps)
+            xmaxDashEnabled -> startXmaxDashSession(
+                quality = quality,
+                fps = fps,
+                resolution = dashResolutionFrom(intent),
+                dpi = DashDpi.snap(intent?.getIntExtra(EXTRA_DASH_DPI, DashDpi.DEFAULT) ?: DashDpi.DEFAULT),
+                dashConfigured = intent?.getBooleanExtra(EXTRA_DASH_CONFIGURED, false) ?: false,
+            )
             dashEnabled -> startDashSession(
                 quality,
                 fps,
@@ -267,7 +276,13 @@ class CaptureService : Service() {
     }
 
 
-    private fun startXmaxDashSession(fps: Int) {
+    private fun startXmaxDashSession(
+        quality: Int,
+        fps: Int,
+        resolution: DashResolution,
+        dpi: Int,
+        dashConfigured: Boolean,
+    ) {
         try {
             startForegroundTyped(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } catch (t: Throwable) {
@@ -276,12 +291,18 @@ class CaptureService : Service() {
         }
         val items = XmaxInstalledAppsResolver.resolveItems(this)
         var controllerRef: XmaxDashController? = null
+        var hybridRef: XmaxHybridScreenSource? = null
+
         val mediaBridge = XmaxMediaSessionBridge(
             context = this,
             onNowPlayingChanged = { np -> controllerRef?.updateNowPlaying(np) },
             onAccessChanged = { granted -> controllerRef?.setMediaAccessGranted(granted) },
         )
-        val actionExecutor = AndroidXmaxActionExecutor(this, mediaBridge)
+        val actionExecutor = AndroidXmaxActionExecutor(
+            context = this,
+            mediaBridge = mediaBridge,
+            onPromoteLiveMap = { component -> promoteXmaxLiveMap(component, hybridRef) },
+        )
         val controller = XmaxDashController(
             initialItems = items,
             isPreview = false,
@@ -304,18 +325,174 @@ class CaptureService : Service() {
             }
         }
 
-        val source = XmaxDashScreenSource(
+        val uiSource = XmaxDashScreenSource(
             controller = controller,
             jpegQuality = XmaxDashRenderer.DEFAULT_JPEG_QUALITY,
         )
+
+        // Use Scale22 (1056x528) at 160 dpi (~410 dp logical height after XMAX 50/46 margins)
+        // with crisp quality 48: spacious enough that Google Maps' bottom chrome doesn't hide the
+        // map while keeping road labels & arrows sharp (avoids 3x downscaling blur).
+        val xmaxLiveMapResolution = DashResolution.Scale22
+        val xmaxLiveMapDpi = DashDpi.MIN
+        val xmaxLiveMapQuality = maxOf(quality, XMAX_LIVE_MAP_QUALITY)
+        val xmaxPacedFps = minOf(fps, XMAX_MAX_FPS)
+
+        val liveMapStream = if (dashConfigured) {
+            DashStreamScreenSource(
+                context = this,
+                dpi = xmaxLiveMapDpi,
+                margins = DashMargins(
+                    left = XmaxDashRenderer.SAFE_LEFT_MARGIN_PX.toInt(),
+                    bottom = XmaxDashRenderer.SAFE_BOTTOM_MARGIN_PX.toInt(),
+                ),
+                marginColor = DashMarginColor.Black,
+                preferredVirtualWidth = xmaxLiveMapResolution.width,
+                preferredQuality = xmaxLiveMapQuality,
+            ).also { dashSource = it }
+        } else {
+            null
+        }
+
+        val hybridSource = XmaxHybridScreenSource(
+            controller = controller,
+            dashUi = uiSource,
+            liveMap = liveMapStream,
+        )
+        hybridRef = hybridSource
+        xmaxHybridSource = hybridSource
+
+        if (liveMapStream != null) {
+            registerXmaxScreenReceiver(controller, hybridSource)
+            scope.launch(Dispatchers.IO) {
+                runCatching { DashHelper.ensureRunning(this@CaptureService, xmaxLiveMapQuality, xmaxLiveMapResolution, preferExisting = true) }
+                    .onSuccess {
+                        if (!stopping && _mode.value == CastMode.XMAX_DASH) {
+                            dashHelperActive = true
+                            DashHelper.startWatchdog(this@CaptureService, xmaxLiveMapQuality, xmaxLiveMapResolution)
+                            controller.setLiveMapReady(true)
+                            Log.i(TAG, "xmax-dash: DashServer ready for hybrid Live Map (${xmaxLiveMapResolution.width}x${xmaxLiveMapResolution.height} @ ${xmaxLiveMapDpi}dpi q=$xmaxLiveMapQuality)")
+                        }
+                    }
+                    .onFailure {
+                        Log.w(TAG, "xmax-dash: Live Map helper unavailable; running in-process fallback (${it.message})")
+                        controller.setLiveMapReady(false)
+                    }
+            }
+        }
+
         runEngine(
-            screen = source,
-            maxFps = fps,
+            screen = hybridSource,
+            maxFps = xmaxPacedFps,
             retryInitialConnection = true,
             onInboundFrame = controller::onInboundFrame,
             setupProfile = DashSetupProfile.XMAX_PROBE.copy(initialRoadName = controller.roadBarText.value),
             roadNameFlow = controller.roadBarText,
         )
+    }
+
+    @Synchronized
+    private fun promoteXmaxLiveMap(component: String, hybrid: XmaxHybridScreenSource?): Boolean {
+        if (stopping || _mode.value != CastMode.XMAX_DASH || hybrid == null || !dashHelperActive) {
+            return false
+        }
+        val lockedOrAsleep = isKeyguardLockedNow() ||
+            getSystemService(PowerManager::class.java)?.isInteractive == false
+        val keepPanel = !lockedOrAsleep
+        val ok = hybrid.promoteLiveMap(component, keepPanel = keepPanel)
+        if (ok && !keepPanel) {
+            dashPromotedAtMs = System.currentTimeMillis()
+            xmaxPanelBlanked = true
+            dashSawLockedKeyguard = isKeyguardLockedNow()
+            promotionGeneration++
+        }
+        Log.i(TAG, "xmax-dash: promoteLiveMap component=$component keepPanel=$keepPanel ok=$ok")
+        return ok
+    }
+
+    private fun registerXmaxScreenReceiver(
+        controller: XmaxDashController,
+        hybrid: XmaxHybridScreenSource,
+    ) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val action = intent.action ?: return
+                scope.launch(Dispatchers.IO) {
+                    if (stopping || _mode.value != CastMode.XMAX_DASH) return@launch
+                    when (action) {
+                        Intent.ACTION_SCREEN_OFF -> {
+                            val promotedComponent = hybrid.currentPromotedComponent() ?: return@launch
+                            if (!xmaxPanelBlanked) {
+                                // Phone just locked while Live Map was active (or right after tracing
+                                // a route on display 0): re-PROMOTE with blank panel so Google Maps /
+                                // Waze is moved back onto the virtual display AND display 0 turns off.
+                                dashPromotedAtMs = System.currentTimeMillis()
+                                xmaxPanelBlanked = true
+                                dashSawLockedKeyguard = isKeyguardLockedNow()
+                                val generation = ++promotionGeneration
+                                hybrid.promoteLiveMap(promotedComponent, keepPanel = false)
+                                Log.i(TAG, "xmax-dash: SCREEN_OFF -> re-promoted $promotedComponent for pocket Live Map")
+                                delay(250L)
+                                if (generation == promotionGeneration && isKeyguardLockedNow()) {
+                                    dashSawLockedKeyguard = true
+                                }
+                            } else if (System.currentTimeMillis() - dashPromotedAtMs >= PROMOTE_GRACE_MS) {
+                                demoteXmaxLiveMap("POWER during pocket Live Map", controller, hybrid)
+                            }
+                        }
+                        Intent.ACTION_SCREEN_ON -> {
+                            if (xmaxPanelBlanked && dashPromotedAtMs != 0L) {
+                                val age = System.currentTimeMillis() - dashPromotedAtMs
+                                if (age >= PROMOTE_GRACE_MS) {
+                                    demoteXmaxLiveMap("SCREEN_ON", controller, hybrid)
+                                } else {
+                                    val generation = promotionGeneration
+                                    delay(PROMOTE_GRACE_MS - age + 150L)
+                                    if (generation == promotionGeneration && xmaxPanelBlanked &&
+                                        dashSawLockedKeyguard && !isKeyguardLockedNow()
+                                    ) {
+                                        demoteXmaxLiveMap("unlock settled", controller, hybrid)
+                                    }
+                                }
+                            }
+                        }
+                        Intent.ACTION_USER_PRESENT -> {
+                            if (hybrid.hasPromotedMap()) {
+                                demoteXmaxLiveMap("USER_PRESENT", controller, hybrid)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(receiver, filter)
+        }
+        screenReceiver = receiver
+    }
+
+    @Synchronized
+    private fun demoteXmaxLiveMap(
+        reason: String,
+        controller: XmaxDashController,
+        hybrid: XmaxHybridScreenSource,
+    ) {
+        if (stopping) return
+        Log.i(TAG, "xmax-dash: demoteLiveMap reason=$reason")
+        dashPromotedAtMs = 0L
+        xmaxPanelBlanked = false
+        dashSawLockedKeyguard = false
+        promotionGeneration++
+        hybrid.demoteLiveMap()
+        controller.onLiveMapDemoted()
     }
 
     private fun runEngine(
@@ -392,12 +569,16 @@ class CaptureService : Service() {
         scope.cancel()
         releaseWakeLock()
         val source = dashSource
+        val shouldKillHelper = dashEnabled || dashHelperActive
+        dashHelperActive = false
+        xmaxHybridSource = null
+        xmaxPanelBlanked = false
         Thread({
             try {
                 // First stop the image source, then let the original connect/Helper tasks finish.
                 runCatching { source?.quit() }
                 runBlocking { scope.coroutineContext[Job]?.join() }
-                if (source != null) {
+                if (source != null && shouldKillHelper) {
                     // ensureRunning() uses this same monitor. Never kill a newly spawned helper
                     // before the old startup operation has completed.
                     synchronized(DashHelper) {
@@ -471,6 +652,8 @@ class CaptureService : Service() {
 
     companion object {
         private const val PROMOTE_GRACE_MS = 2500L
+        private const val XMAX_LIVE_MAP_QUALITY = 48
+        private const val XMAX_MAX_FPS = 10
         private const val NOTIF_ID = 1
         private const val CHANNEL_ID = "pillion"
         private const val TAG = "Pillion"
@@ -480,8 +663,10 @@ class CaptureService : Service() {
         const val EXTRA_MAX_FPS = "maxFps"
         /** When true, the session switches to the dedicated dash display whenever the phone is locked. */
         const val EXTRA_DASH_ENABLED = "dashEnabled"
-        /** When true, runs the in-process XMAX Dash launcher without MediaProjection or ADB. */
+        /** When true, runs the hybrid XMAX Dash cockpit (Canvas UI + optional DashServer Live Map). */
         const val EXTRA_XMAX_DASH_ENABLED = "xmaxDashEnabled"
+        /** Hints whether Wireless Debugging DashSetup has been paired on this device. */
+        const val EXTRA_DASH_CONFIGURED = "dashConfigured"
         const val EXTRA_DASH_COMPONENT = "dashComponent"
         const val EXTRA_DASH_DPI = "dashDpi"
         const val EXTRA_MARGIN_LEFT = "marginLeft"

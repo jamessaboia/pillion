@@ -322,7 +322,14 @@ object DashServer {
             while (true) {
                 val line = input.readLine()?.trim() ?: break
                 when {
-                    line.startsWith("PROMOTE ") -> promoteApp(line.removePrefix("PROMOTE ").trim())
+                    line.startsWith("PROMOTE ") -> {
+                        val arg = line.removePrefix("PROMOTE ").trim()
+                        val parts = arg.split(' ').filter { it.isNotBlank() }
+                        val component = parts.getOrNull(0).orEmpty()
+                        val keepPanel = parts.getOrNull(1) == "KEEP_PANEL"
+                        promoteApp(component, blankMainPanel = !keepPanel)
+                    }
+                    line == "PANEL_OFF" -> blankMainPanelWhilePromoted()
                     line == "DEMOTE" -> demoteApp()
                     line.startsWith("SIZE ") -> {
                         sizeReadyForClient.set(false)
@@ -365,11 +372,13 @@ object DashServer {
         val left = parts.getOrNull(4)?.toIntOrNull() ?: 0
         val bottom = parts.getOrNull(5)?.toIntOrNull() ?: 0
         val requestedColor = DashMarginColor.fromName(parts.getOrNull(6))
+        val requestedVirtualWidth = parts.getOrNull(7)?.toIntOrNull()?.coerceIn(480, 1920) ?: preferredVirtualWidth
+        val requestedQuality = parts.getOrNull(8)?.toIntOrNull()?.coerceIn(25, 85) ?: quality
         val requestedMargins = DashMargins.clamped(left, bottom)
         if (w !in 1..4096 || h !in 1..4096 ||
             w <= requestedMargins.left || h <= requestedMargins.bottom || revision <= 0 ||
             requestedDpi !in DashDpi.MIN..DashDpi.MAX || requestedDpi % DashDpi.STEP != 0) return null
-        val size = DashCaptureGeometry.forMargins(preferredVirtualWidth, w, h, requestedMargins)
+        val size = DashCaptureGeometry.forMargins(requestedVirtualWidth, w, h, requestedMargins)
         val handler = captureHandler ?: return null
         val completion = CountDownLatch(1)
         var successful = false
@@ -382,7 +391,7 @@ object DashServer {
                     virtualWidth == size.width && virtualHeight == size.height &&
                     outputWidth == w && outputHeight == h &&
                     virtualDpi == requestedDpi && margins == requestedMargins &&
-                    marginColor == requestedColor
+                    marginColor == requestedColor && quality == requestedQuality
                 if (reuse) {
                     successful = true
                     Log.i(TAG, "VD SIZE_REUSE revision=$revision output=${w}x$h; cached JPEG retained")
@@ -414,12 +423,13 @@ object DashServer {
                 virtualDpi = requestedDpi
                 margins = requestedMargins
                 marginColor = requestedColor
+                quality = requestedQuality
                 outputWidth = w
                 outputHeight = h
                 latestJpeg = null
                 sizeConfigured = true
                 successful = true
-                Log.i(TAG, "VD SIZE_READY revision=$revision virtual=${size.width}x${size.height} output=${w}x$h dpi=$virtualDpi margins=${margins.left},${margins.bottom} color=${marginColor.name}")
+                Log.i(TAG, "VD SIZE_READY revision=$revision virtual=${size.width}x${size.height} output=${w}x$h dpi=$virtualDpi quality=$quality margins=${margins.left},${margins.bottom} color=${marginColor.name}")
             } catch (t: Throwable) {
                 Log.e(TAG, "VD resize failed; frame output held", t)
             } finally {
@@ -432,17 +442,31 @@ object DashServer {
 
     private data class SizeReady(val revision: Int, val width: Int, val height: Int)
 
-    /** Move the foreground app onto the dash display and start encoding (phone just locked). */
-    private fun promoteApp(component: String) {
+    /** Move the target app onto the dash display and start encoding. */
+    private fun promoteApp(component: String, blankMainPanel: Boolean = true) {
         if (displayId < 0 || component.isEmpty()) return
         ensureDashDisplayOn("promote") // may replace the display, so relocate after it
         relocateApp(component, displayId)
         lastComponent = component
         capturing = true
-        startHeartbeat()          // keep the device interactive so the dash group renders
-        setMainDisplayPower(false) // turn the phone's own panel off (it stays awake → dash keeps rendering)
+        startHeartbeat() // keep the device interactive so the dash group renders
+        if (blankMainPanel) {
+            setMainDisplayPower(false) // turn the phone's own panel off (it stays awake → dash keeps rendering)
+            startPanelOffRetries()
+        } else {
+            stopPanelOffRetries()
+        }
+        Log.i(TAG, "promoted $component to display $displayId (blankMainPanel=$blankMainPanel)")
+    }
+
+    /** Turn off the phone's physical panel when the user locks the phone during a KEEP_PANEL session. */
+    private fun blankMainPanelWhilePromoted() {
+        if (!capturing || displayId < 0) return
+        ensureDashDisplayOn("panel_off")
+        startHeartbeat()
+        setMainDisplayPower(false)
         startPanelOffRetries()
-        Log.i(TAG, "promoted $component to display $displayId")
+        Log.i(TAG, "blanked main display panel while keeping display $displayId active")
     }
 
     /**

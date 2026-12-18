@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.pillion.core.i18n.AppStrings
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDashState
 import app.pillion.core.xmax.XmaxManeuverIcon
@@ -73,15 +74,18 @@ internal fun XmaxPreviewScreen(
     isLiveSession: Boolean,
     mediaAccessGranted: Boolean,
     onOpenMediaAccessSettings: (() -> Unit)?,
+    onOpenAppInfoSettings: (() -> Unit)? = null,
     realBattery: XmaxPhoneBattery?,
     realNowPlaying: XmaxNowPlaying?,
     realNavigation: XmaxNavGuidance?,
     renderPreview: (XmaxDashState) -> XmaxPreviewFrame,
     onBack: () -> Unit,
 ) {
+    val strings = AppStrings.current()
     val rawState by controller.state.collectAsState()
     var tick by remember { mutableLongStateOf(0L) }
     var showSafeZoneOverlay by remember { mutableStateOf(true) }
+    var showRestrictedDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(rawState.activeFeedback != null) {
         while (rawState.activeFeedback != null) {
@@ -113,11 +117,11 @@ internal fun XmaxPreviewScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.previewBackCd)
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (isLiveSession) "XMAX Dash Live" else "XMAX Dash Preview",
+                    if (isLiveSession) strings.previewTitleLive else strings.previewTitleLocal,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
@@ -198,9 +202,10 @@ internal fun XmaxPreviewScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                "Show Yamaha ▲/▼ & svc=3 native bottom bar",
+                strings.previewSafeZoneToggle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
             Switch(
                 checked = showSafeZoneOverlay,
@@ -208,7 +213,7 @@ internal fun XmaxPreviewScreen(
             )
         }
 
-        // Spotify Notification Access row
+        // Spotify + Maps TBT Notification Access row
         if (onOpenMediaAccessSettings != null) {
             Spacer(Modifier.height(8.dp))
             Surface(
@@ -223,24 +228,24 @@ internal fun XmaxPreviewScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Notification Access (Spotify + Maps TBT)",
+                            strings.xmaxNotifTitle,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            if (mediaAccessGranted) "Granted — Spotify controls & Maps TBT active"
-                            else "Required for screen-off Spotify controls & Maps TBT",
+                            if (mediaAccessGranted) strings.xmaxNotifGrantedSub
+                            else strings.xmaxNotifMissingSub,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (!mediaAccessGranted) {
-                        FilledTonalButton(onClick = onOpenMediaAccessSettings) {
-                            Text("Enable")
+                        FilledTonalButton(onClick = { showRestrictedDialog = true }) {
+                            Text(strings.xmaxActionEnable)
                         }
                     } else {
                         Text(
-                            "OK",
+                            strings.xmaxBadgeOk,
                             color = Color(0xFF16A34A),
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.labelLarge,
@@ -260,12 +265,12 @@ internal fun XmaxPreviewScreen(
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text(
-                    "Handlebar Simulator",
+                    strings.previewHandlebarTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "Rock ▲ then ▼ quickly (≤450 ms) or press Select (49) to confirm. Rapid ▲▲▲/▼▼▼ scrolls cleanly without false triggers.",
+                    strings.previewHandlebarHelp,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -279,14 +284,14 @@ internal fun XmaxPreviewScreen(
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text("▲ Up (51)", fontWeight = FontWeight.SemiBold)
+                        Text(strings.previewBtnUp, fontWeight = FontWeight.SemiBold)
                     }
                     Button(
                         onClick = { controller.onDownPressed() },
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text("▼ Down (52)", fontWeight = FontWeight.SemiBold)
+                        Text(strings.previewBtnDown, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -299,14 +304,14 @@ internal fun XmaxPreviewScreen(
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text("Select (49)")
+                        Text(strings.previewBtnSelect)
                     }
                     OutlinedButton(
                         onClick = { controller.simulateNativeMenuCommand(ServiceType.APP_GO_HOME_REQUEST) },
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text("Menu (53)")
+                        Text(strings.previewBtnMenu53)
                     }
                 }
             }
@@ -322,13 +327,13 @@ internal fun XmaxPreviewScreen(
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text(
-                    "Hero & Telemetry Simulator",
+                    strings.previewHeroSimTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Spotify Hero state",
+                    strings.previewSpotifyStateLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -339,7 +344,7 @@ internal fun XmaxPreviewScreen(
                     FilterChip(
                         selected = snapshot.nowPlaying == null,
                         onClick = { controller.updateNowPlaying(null) },
-                        label = { Text("Idle") },
+                        label = { Text(strings.previewChipIdle) },
                     )
                     FilterChip(
                         selected = snapshot.nowPlaying?.isPlaying == true,
@@ -352,7 +357,7 @@ internal fun XmaxPreviewScreen(
                                 ),
                             )
                         },
-                        label = { Text("Playing") },
+                        label = { Text(strings.previewChipPlaying) },
                     )
                     FilterChip(
                         selected = snapshot.nowPlaying?.isPlaying == false,
@@ -365,13 +370,13 @@ internal fun XmaxPreviewScreen(
                                 ),
                             )
                         },
-                        label = { Text("Paused") },
+                        label = { Text(strings.previewChipPaused) },
                     )
                 }
 
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Google Maps Turn-by-Turn Hero & svc=3 bar",
+                    strings.previewTbtLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -382,7 +387,7 @@ internal fun XmaxPreviewScreen(
                     FilterChip(
                         selected = snapshot.navGuidance == null,
                         onClick = { controller.updateNavigation(null) },
-                        label = { Text("Nav Off") },
+                        label = { Text(strings.previewChipNavOff) },
                     )
                     FilterChip(
                         selected = snapshot.navGuidance?.maneuver == XmaxManeuverIcon.TURN_RIGHT,
@@ -397,7 +402,7 @@ internal fun XmaxPreviewScreen(
                                 ),
                             )
                         },
-                        label = { Text("Right 350m") },
+                        label = { Text(strings.previewChipRight350) },
                     )
                     FilterChip(
                         selected = snapshot.navGuidance?.maneuver == XmaxManeuverIcon.ROUNDABOUT,
@@ -412,13 +417,13 @@ internal fun XmaxPreviewScreen(
                                 ),
                             )
                         },
-                        label = { Text("Rotatória") },
+                        label = { Text(strings.previewChipRoundabout) },
                     )
                 }
 
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Phone battery & silent bike speed (svc=65)",
+                    strings.previewBatterySpeedLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -429,7 +434,7 @@ internal fun XmaxPreviewScreen(
                     FilterChip(
                         selected = snapshot.battery == realBattery && realBattery != null,
                         onClick = { controller.updateBattery(realBattery ?: XmaxPhoneBattery(84, false)) },
-                        label = { Text("Real") },
+                        label = { Text(strings.previewChipReal) },
                     )
                     FilterChip(
                         selected = snapshot.battery == XmaxPhoneBattery(18, false),
@@ -437,9 +442,9 @@ internal fun XmaxPreviewScreen(
                         label = { Text("18%") },
                     )
                     FilterChip(
-                        selected = snapshot.battery == XmaxPhoneBattery(62, true),
-                        onClick = { controller.updateBattery(XmaxPhoneBattery(62, true)) },
-                        label = { Text("+62%") },
+                        selected = snapshot.liveMapReady,
+                        onClick = { controller.setLiveMapReady(!snapshot.liveMapReady) },
+                        label = { Text(strings.previewChipLiveMapReady) },
                     )
                     FilterChip(
                         selected = snapshot.speed?.value == 72,
@@ -454,11 +459,28 @@ internal fun XmaxPreviewScreen(
                 Spacer(Modifier.height(6.dp))
                 val silentSpeed = snapshot.speed?.let { "${it.value} ${it.unit.label}" } ?: "--"
                 Text(
-                    "Silent svc=65 speed in memory: $silentSpeed (hidden on TFT — bike left LCD owns speed).",
+                    "${strings.previewSilentSpeedPrefix}$silentSpeed${strings.previewSilentSpeedSuffix}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
+    }
+
+    if (showRestrictedDialog && onOpenMediaAccessSettings != null) {
+        NotificationAccessGuideDialog(
+            strings = strings,
+            onOpenNotificationAccess = {
+                showRestrictedDialog = false
+                onOpenMediaAccessSettings()
+            },
+            onOpenAppInfo = onOpenAppInfoSettings?.let { openAppInfo ->
+                {
+                    showRestrictedDialog = false
+                    openAppInfo()
+                }
+            },
+            onDismiss = { showRestrictedDialog = false },
+        )
     }
 }
