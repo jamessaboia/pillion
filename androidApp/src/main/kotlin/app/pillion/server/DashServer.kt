@@ -122,6 +122,8 @@ object DashServer {
 
     @Volatile private var latestJpeg: ByteArray? = null
     @Volatile private var latestSeq = 0L
+    @Volatile private var detachedSeq = 0L
+    @Volatile private var promotedAtMs = 0L
 
     // Battery: encode only while a foreground app is promoted (phone locked). Idle otherwise.
     @Volatile private var capturing = false
@@ -141,6 +143,8 @@ object DashServer {
     private val recoveryPending = AtomicBoolean(false)
 
     private const val KEEP_ALIVE_MS = 3000L // poke the dash display group well under its ~10s idle timeout
+    private const val DETACH_GRACE_MS = 5000L // allow cold-start apps (Waze GL) to register their task before detach checks
+    private const val APP_SWITCH_SETTLE_MS = 150L
     private val PANEL_OFF_RETRY_DELAYS_MS = longArrayOf(700L, 1500L)
     private const val DISPLAY_ON_WAIT_MS = 800L
 
@@ -270,7 +274,19 @@ object DashServer {
             val sizeReadyForClient = AtomicBoolean(false)
             Thread { readCommands(client, input, out, writeLock, sizeReadyForClient) }.apply { isDaemon = true; start() }
             var sentSeq = -1L
+            var sentDetachedSeq = detachedSeq
             while (!client.isClosed) {
+                val detachSeq = detachedSeq
+                if (sizeReadyForClient.get() && detachSeq != sentDetachedSeq) {
+                    synchronized(writeLock) {
+                        if (sizeReadyForClient.get() && detachSeq != sentDetachedSeq) {
+                            out.writeInt(DashFrameGate.APP_DETACHED_MARKER)
+                            out.flush()
+                            sentDetachedSeq = detachSeq
+                        }
+                    }
+                    continue
+                }
                 val seq = latestSeq
                 val frame = latestJpeg
                 if (sizeReadyForClient.get() && frame != null && seq != sentSeq) {
@@ -446,9 +462,32 @@ object DashServer {
     private fun promoteApp(component: String, blankMainPanel: Boolean = true) {
         if (displayId < 0 || component.isEmpty()) return
         ensureDashDisplayOn("promote") // may replace the display, so relocate after it
+
+        val prev = lastComponent
+        val prevPkg = prev?.substringBefore('/')
+        val nextPkg = component.substringBefore('/')
+        val switchingPackage = prev != null && prevPkg != null && prevPkg != nextPkg
+        if (switchingPackage) {
+            // Single-app VirtualDisplay invariant: return the previous navigation task to Display 0
+            // before promoting a different app so Maps and Waze never stack inside the same VD.
+            latestJpeg = null
+            val prevTask = runCatching { taskAndDisplayForPackage(prevPkg) }.getOrNull()
+            if (prevTask != null && prevTask.second == displayId) {
+                Log.i(TAG, "promote: returning previous $prevPkg (task ${prevTask.first}) from display $displayId -> 0 before $nextPkg")
+                relocateApp(prev, Display.DEFAULT_DISPLAY)
+                runCatching { Thread.sleep(APP_SWITCH_SETTLE_MS) }
+            }
+        }
+
         relocateApp(component, displayId)
         lastComponent = component
+        promotedAtMs = android.os.SystemClock.uptimeMillis()
         capturing = true
+        if (!switchingPackage && latestJpeg != null) {
+            // Re-promoting a static app already on the VD: bump latestSeq so serveClient re-emits
+            // the current frame and satisfies XmaxHybridScreenSource's fresh-frame gate immediately.
+            latestSeq++
+        }
         startHeartbeat() // keep the device interactive so the dash group renders
         if (blankMainPanel) {
             setMainDisplayPower(false) // turn the phone's own panel off (it stays awake → dash keeps rendering)
@@ -456,7 +495,7 @@ object DashServer {
         } else {
             stopPanelOffRetries()
         }
-        Log.i(TAG, "promoted $component to display $displayId (blankMainPanel=$blankMainPanel)")
+        Log.i(TAG, "promoted $component to display $displayId (blankMainPanel=$blankMainPanel, switched=$switchingPackage)")
     }
 
     /** Turn off the phone's physical panel when the user locks the phone during a KEEP_PANEL session. */
@@ -484,7 +523,29 @@ object DashServer {
             .getOrNull()
         if (before != null) {
             val (taskId, fromDisplay) = before
+            if (fromDisplay == target) {
+                if (target > Display.DEFAULT_DISPLAY) {
+                    val wmRc = runCatching { exec("am", "task", "set-windowing-mode", taskId.toString(), "1") }.getOrDefault(-1)
+                    Log.i(TAG, "relocate: task $taskId ($pkg) already on display $target (fullscreen rc=$wmRc)")
+                } else {
+                    Log.i(TAG, "relocate: task $taskId ($pkg) already on display $target")
+                }
+                return
+            }
             val rc = exec("am", "display", "move-stack", taskId.toString(), target.toString())
+            if (target > Display.DEFAULT_DISPLAY) {
+                // Force fullscreen windowing mode (exits PiP/freeform quadrant on Android 14-16 / One UI)
+                // and reorder activity to front so Maps/Waze re-layouts cleanly at the VD resolution.
+                val wmRc = runCatching { exec("am", "task", "set-windowing-mode", taskId.toString(), "1") }.getOrDefault(-1)
+                val frontRc = runCatching {
+                    exec(
+                        "am", "start", "--display", target.toString(),
+                        "-f", "0x10020000", // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_REORDER_TO_FRONT
+                        "-n", component,
+                    )
+                }.getOrDefault(-1)
+                Log.i(TAG, "relocate: post-move fullscreen rc=$wmRc front rc=$frontRc for $pkg on display $target")
+            }
             // Re-query where the task actually ended up: move-stack returns rc=0 even when a
             // singleInstance task refuses to move, so the landed display is the source of truth.
             val landed = runCatching { taskAndDisplayForPackage(pkg)?.second }.getOrNull()
@@ -536,6 +597,27 @@ object DashServer {
                     .onFailure { Log.w(TAG, "keep-alive: userActivity failed: ${it.message}") }
                 // Backstop for a missed DisplayListener callback.
                 if (!isDisplayOn()) requestRecovery("keep-alive")
+                // Detect if the user pulled the promoted map app back to Display 0 (unlocked phone)
+                // or closed it so the TFT returns cleanly to LAUNCHER instead of freezing a stale frame.
+                val activeComp = lastComponent
+                val elapsedSincePromote = android.os.SystemClock.uptimeMillis() - promotedAtMs
+                if (capturing && activeComp != null && elapsedSincePromote >= DETACH_GRACE_MS &&
+                    !recoveryPending.get() && isDisplayOn()
+                ) {
+                    val pkg = activeComp.substringBefore('/')
+                    val taskLookup = runCatching { taskAndDisplayForPackage(pkg) }
+                    if (taskLookup.isSuccess) {
+                        val currentDisplay = taskLookup.getOrNull()?.second
+                        if (currentDisplay != displayId) {
+                            Log.i(TAG, "keep-alive: $pkg left display $displayId (now on=$currentDisplay); signaling APP_DETACHED")
+                            capturing = false
+                            lastComponent = null
+                            latestJpeg = null
+                            detachedSeq++
+                            break
+                        }
+                    }
+                }
                 try { Thread.sleep(KEEP_ALIVE_MS) } catch (_: InterruptedException) { break }
             }
             Log.i(TAG, "keep-alive: stopped")

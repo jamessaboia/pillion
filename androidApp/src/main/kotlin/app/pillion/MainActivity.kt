@@ -97,10 +97,14 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { }
 
+    private var startPairingAssistantOnNotifGrant = false
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) AdbPairingCoordinator.start(applicationContext)
+        val shouldStart = startPairingAssistantOnNotifGrant
+        startPairingAssistantOnNotifGrant = false
+        if (granted && shouldStart) AdbPairingCoordinator.start(applicationContext)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -327,10 +331,11 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    private fun requestNotificationPermission() {
+    private fun requestNotificationPermission(startAssistantOnGrant: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
+            startPairingAssistantOnNotifGrant = startAssistantOnGrant
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }

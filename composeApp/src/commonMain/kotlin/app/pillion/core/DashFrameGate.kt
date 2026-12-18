@@ -32,5 +32,6 @@ class DashFrameGate {
 
     companion object {
         const val SIZE_READY_MARKER = -1
+        const val APP_DETACHED_MARKER = -2
     }
 }

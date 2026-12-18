@@ -58,6 +58,8 @@ object XmaxNavParser {
         "atualizacao disponivel",
         "nova avaliacao",
         "perguntas sobre",
+        "toque para abrir",
+        "tap to open",
     )
 
     private val ROAD_PREPOSITIONS = listOf(

@@ -80,6 +80,12 @@ internal fun DashOnboarding(
     var step by rememberSaveable { mutableStateOf(if (state.stage == DashStage.Connected) 3 else 0) }
     var code by rememberSaveable { mutableStateOf("") }
 
+    LaunchedEffect(Unit) {
+        if (step < 3) {
+            dash.ensureNotificationPermission()
+        }
+    }
+
     LaunchedEffect(state.stage) {
         if (state.stage == DashStage.Connected && step == 2) {
             step = 3

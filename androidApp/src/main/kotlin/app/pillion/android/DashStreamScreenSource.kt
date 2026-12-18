@@ -44,8 +44,14 @@ class DashStreamScreenSource(
     @Volatile private var desiredComponent: String? = null
     @Volatile private var desiredKeepPanel = false
     @Volatile private var explicitDemote = false
+    @Volatile private var onAppDetached: (() -> Unit)? = null
     private val gate = DashFrameGate()
     private val stateLock = Any()
+
+    /** Registers a callback invoked when [DashServer] reports the promoted app left the VirtualDisplay. */
+    fun setOnAppDetachedListener(listener: (() -> Unit)?) {
+        onAppDetached = listener
+    }
 
     override fun start() {
         if (running) return
@@ -77,6 +83,15 @@ class DashStreamScreenSource(
                             ok
                         }
                         if (accepted) Log.i(TAG, "dash stream: SIZE_READY ${width}x${height} revision=$revision")
+                        continue
+                    }
+                    if (len == DashFrameGate.APP_DETACHED_MARKER) {
+                        synchronized(stateLock) {
+                            if (s === socket) latest = null
+                        }
+                        desiredComponent = null
+                        Log.i(TAG, "dash stream: APP_DETACHED received from helper")
+                        runCatching { onAppDetached?.invoke() }
                         continue
                     }
                     if (len <= 0 || len > MAX_FRAME) throw IllegalStateException("bad frame length $len")

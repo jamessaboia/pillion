@@ -364,6 +364,45 @@ class MirrorEngineTest {
             sessionJob.cancel()
         }
     }
+
+    @Test
+    fun static_hold_never_drops_outbound_zoom_control_replies() {
+        val sessionJob = Job()
+        val channel = AckingInteractiveChannel()
+        val staticFrame = byteArrayOf(0x10, 0x20, 0x30, 0x40)
+        val screen = MutableFrameScreen(staticFrame)
+        val engine = MirrorEngine(
+            channel = channel,
+            screen = screen,
+            maxFps = 10,
+            deduplicateStaticFrames = true,
+            staticFrameKeepaliveMs = 500L,
+        )
+        try {
+            engine.start(CoroutineScope(sessionJob))
+            assertTrue(awaitMirrorCondition { channel.imageCount >= 1 }, "initial frame never sent")
+            val initialZoomCount = channel.zoomReplyCount
+
+            // Inject 60 zoom requests spaced near SILENT_SCREEN_POLL_MS (15 ms) to stress timeout boundaries.
+            val totalPresses = 60
+            repeat(totalPresses) { idx ->
+                val svc = if (idx % 2 == 0) ServiceType.APP_MAP_ZOOM_IN_REQUEST else ServiceType.APP_MAP_ZOOM_OUT_REQUEST
+                channel.injectInbound(NaviLiteCodec.build(1, svc, PDT_VALUE, byteArrayOf()))
+                sleepMs(15)
+            }
+
+            assertTrue(
+                awaitMirrorCondition {
+                    channel.zoomReplyCount >= initialZoomCount + totalPresses
+                },
+                "expected all $totalPresses ZOOM replies without timeout drops (got ${channel.zoomReplyCount - initialZoomCount})",
+            )
+            assertEquals(initialZoomCount + totalPresses, channel.zoomReplyCount)
+        } finally {
+            engine.stop()
+            sessionJob.cancel()
+        }
+    }
 }
 
 private class MutableFrameScreen(initial: ByteArray) : ScreenSource {
@@ -382,6 +421,7 @@ private class AckingInteractiveChannel : ByteChannel {
     private val inboundQueue = Channel<ByteArray>(Channel.UNLIMITED)
     @Volatile private var closed = false
     @Volatile var imageCount = 0
+    @Volatile var zoomReplyCount = 0
 
     fun injectInbound(frameBytes: ByteArray) {
         inboundQueue.trySend(frameBytes)
@@ -393,12 +433,17 @@ private class AckingInteractiveChannel : ByteChannel {
     }
 
     override fun write(bytes: ByteArray) {
-        if (bytes.size >= 19 && NaviLiteCodec.serviceTypeAt(bytes, 0) == ServiceType.IMAGE) {
-            val payload = NaviLiteCodec.payloadAt(bytes, 0)
-            val seqLo = payload[1]
-            val seqHi = payload[2]
-            imageCount++
-            inboundQueue.trySend(NaviLiteCodec.build(6, ServiceType.IMAGE_ACK, PDT_VALUE, byteArrayOf(seqLo, seqHi)))
+        if (bytes.size >= 16) {
+            val svc = NaviLiteCodec.serviceTypeAt(bytes, 0)
+            if (svc == ServiceType.ZOOM) {
+                zoomReplyCount++
+            } else if (svc == ServiceType.IMAGE && bytes.size >= 19) {
+                val payload = NaviLiteCodec.payloadAt(bytes, 0)
+                val seqLo = payload[1]
+                val seqHi = payload[2]
+                imageCount++
+                inboundQueue.trySend(NaviLiteCodec.build(6, ServiceType.IMAGE_ACK, PDT_VALUE, byteArrayOf(seqLo, seqHi)))
+            }
         }
     }
 

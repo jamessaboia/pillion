@@ -36,7 +36,23 @@ class XmaxHybridScreenSource(
 
     override fun start() {
         dashUi.start()
+        liveMap?.setOnAppDetachedListener(::onLiveMapAppDetached)
         liveMap?.start()
+    }
+
+    private fun onLiveMapAppDetached() {
+        val shouldNotify = synchronized(lock) {
+            promotedComponent = null
+            promotedAtMs = 0L
+            hasDeliveredFreshFrame = false
+            emptyBlackSinceMs = null
+            controller.state.value.deckMode == XmaxDeckMode.LIVE_MAP ||
+                controller.state.value.activeLiveMapApp != null
+        }
+        if (shouldNotify) {
+            Logger.d("xmax-dash: helper reported APP_DETACHED -> returning to LAUNCHER")
+            controller.onLiveMapClosed()
+        }
     }
 
     override fun resizeOutput(width: Int, height: Int) {
@@ -87,17 +103,19 @@ class XmaxHybridScreenSource(
         }
 
         var autoClosed = false
+        var startTimedOut = false
         val mapFrame = synchronized(lock) {
             val candidate = liveMap.latestFrame()
+            val now = SystemClock.elapsedRealtime()
             if (candidate != null && (hasDeliveredFreshFrame || liveMap.receivedFrameSequence() > promoteStartSeq)) {
                 hasDeliveredFreshFrame = true
-                val now = SystemClock.elapsedRealtime()
                 val pastStartupGrace = (now - promotedAtMs) >= STARTUP_GRACE_MS
                 if (pastStartupGrace && candidate.size <= EMPTY_BLACK_FRAME_MAX_BYTES) {
                     val since = emptyBlackSinceMs ?: now.also { emptyBlackSinceMs = it }
                     if (now - since >= EMPTY_BLACK_RETURN_MS) {
                         Logger.d("xmax-dash: empty live-map frame (${candidate.size} B) persisted ${now - since}ms -> auto-returning to menu")
                         promotedComponent = null
+                        promotedAtMs = 0L
                         hasDeliveredFreshFrame = false
                         emptyBlackSinceMs = null
                         autoClosed = true
@@ -110,6 +128,14 @@ class XmaxHybridScreenSource(
                     candidate
                 }
             } else {
+                if (!hasDeliveredFreshFrame && promotedAtMs > 0L && (now - promotedAtMs) >= STARTUP_TIMEOUT_MS) {
+                    Logger.d("xmax-dash: live-map startup timeout after ${now - promotedAtMs}ms -> aborting to LAUNCHER")
+                    promotedComponent = null
+                    promotedAtMs = 0L
+                    hasDeliveredFreshFrame = false
+                    emptyBlackSinceMs = null
+                    startTimedOut = true
+                }
                 null
             }
         }
@@ -118,15 +144,21 @@ class XmaxHybridScreenSource(
             controller.onLiveMapClosed()
             return dashUi.latestFrame()
         }
+        if (startTimedOut) {
+            controller.onLiveMapStartTimeout()
+            return dashUi.latestFrame()
+        }
         return mapFrame ?: dashUi.latestFrame()
     }
 
     override fun stop() {
         synchronized(lock) {
             promotedComponent = null
+            promotedAtMs = 0L
             hasDeliveredFreshFrame = false
             emptyBlackSinceMs = null
         }
+        liveMap?.setOnAppDetachedListener(null)
         dashUi.stop()
         liveMap?.stop()
     }
@@ -136,6 +168,8 @@ class XmaxHybridScreenSource(
         const val EMPTY_BLACK_FRAME_MAX_BYTES = 1800
         /** Ignore transient black/loading frames during the first 5 s after promoting (covers Waze GL cold-start). */
         const val STARTUP_GRACE_MS = 5000L
+        /** Auto-abort LIVE_MAP back to LAUNCHER if zero fresh frames arrive within 6 s after promotion. */
+        const val STARTUP_TIMEOUT_MS = 6000L
         /** Auto-return to LAUNCHER if the empty black frame persists for 1.5 s. */
         const val EMPTY_BLACK_RETURN_MS = 1500L
     }

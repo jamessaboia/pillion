@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
  */
 class AndroidDashSetup(
     context: Context,
-    private val requestNotificationPermission: () -> Unit = {},
+    private val requestNotificationPermission: (startAssistantOnGrant: Boolean) -> Unit = {},
 ) : DashSetup {
     private val context = context.applicationContext
     private val settings = AndroidSettingsStore(this.context)
@@ -48,8 +48,12 @@ class AndroidDashSetup(
         }
     }
 
+    override fun ensureNotificationPermission() {
+        requestNotificationPermission(false)
+    }
+
     override fun startPairingAssistant() {
-        requestNotificationPermission()
+        requestNotificationPermission(true)
         AdbPairingCoordinator.start(context)
     }
 

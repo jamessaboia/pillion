@@ -539,6 +539,151 @@ class XmaxDashControllerTest {
         assertTrue(controller.state.value.nowPlaying?.albumArtBytes?.contentEquals(artV2) == true)
     }
 
+    @Test
+    fun liveMapSupportsSpotifyUpNextSingleDownPlayPauseAndResumeWithRoadBarFlash() {
+        var clock = 1_000L
+        val scheduler = FakeScheduler()
+        val spotifyCalls = mutableListOf<XmaxSpotifyAction>()
+        val executor = object : XmaxActionExecutor {
+            override fun execute(item: XmaxMenuItem, state: XmaxDashState): XmaxActionOutcome =
+                XmaxActionOutcome.Success(item.label.uppercase(), "Abrindo")
+
+            override fun executeSpotifyAction(action: XmaxSpotifyAction, state: XmaxDashState): XmaxActionOutcome {
+                spotifyCalls += action
+                return XmaxActionOutcome.Success("OK", "")
+            }
+        }
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE, PKG_SPOTIFY), StringsPtBr),
+            initialLiveMapReady = true,
+            actionExecutor = executor,
+            stringsProvider = { StringsPtBr },
+            nowMs = { clock },
+            scheduleDelayed = scheduler::schedule,
+        )
+
+        // Enter LIVE_MAP on Google Maps
+        controller.onUpPressed()
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+
+        // Without any Spotify track loaded, ▲ and single ▼ are safe no-ops
+        clock += 600L
+        controller.onUpPressed()
+        clock += 600L
+        controller.onDownPressed()
+        scheduler.runAll()
+        assertTrue(spotifyCalls.isEmpty())
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+
+        // Load a playing Spotify track -> ▲ skips immediately and flashes svc=3 roadBarText
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Blinding Lights", artist = "The Weeknd", isPlaying = true))
+        assertEquals("Blinding Lights - The Weeknd", controller.roadBarText.value)
+
+        clock += 600L
+        controller.onUpPressed()
+        assertEquals(listOf(XmaxSpotifyAction.NEXT), spotifyCalls)
+        assertEquals(StringsPtBr.roadBarNextTrack, controller.roadBarText.value)
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+
+        // New track metadata supersedes the transient flash immediately
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Starboy", artist = "The Weeknd", isPlaying = true))
+        assertEquals("Starboy - The Weeknd", controller.roadBarText.value)
+
+        // Single ▼ (after debounce) pauses Spotify and flashes "|| Pausado" on svc=3
+        clock += 600L
+        controller.onDownPressed()
+        assertEquals(listOf(XmaxSpotifyAction.NEXT), spotifyCalls) // still waiting debounce
+        scheduler.runAll()
+        assertEquals(listOf(XmaxSpotifyAction.NEXT, XmaxSpotifyAction.TOGGLE_PLAY_PAUSE), spotifyCalls)
+        assertEquals(StringsPtBr.roadBarPaused, controller.roadBarText.value)
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+
+        // Flash expires back to normal roadBarText
+        scheduler.runAll()
+        assertEquals("Starboy - The Weeknd", controller.roadBarText.value)
+
+        // When Spotify is PAUSED (nowPlaying != null, isPlaying == false), single ▼ resumes Play!
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Starboy", artist = "The Weeknd", isPlaying = false))
+        assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
+        clock += 600L
+        controller.onDownPressed()
+        scheduler.runAll()
+        assertEquals(
+            listOf(XmaxSpotifyAction.NEXT, XmaxSpotifyAction.TOGGLE_PLAY_PAUSE, XmaxSpotifyAction.TOGGLE_PLAY_PAUSE),
+            spotifyCalls,
+        )
+        assertEquals(StringsPtBr.roadBarPlaying, controller.roadBarText.value)
+    }
+
+    @Test
+    fun liveMapGlovedDoubleDownWithin450msCancelsPlayPauseAndExitsToLauncher() {
+        var clock = 1_000L
+        val scheduler = FakeScheduler()
+        val spotifyCalls = mutableListOf<XmaxSpotifyAction>()
+        val executor = object : XmaxActionExecutor {
+            override fun execute(item: XmaxMenuItem, state: XmaxDashState): XmaxActionOutcome =
+                XmaxActionOutcome.Success(item.label.uppercase(), "Opening")
+
+            override fun executeSpotifyAction(action: XmaxSpotifyAction, state: XmaxDashState): XmaxActionOutcome {
+                spotifyCalls += action
+                return XmaxActionOutcome.Success("OK", "")
+            }
+        }
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE, PKG_SPOTIFY), StringsEn),
+            initialLiveMapReady = true,
+            actionExecutor = executor,
+            stringsProvider = { StringsEn },
+            nowMs = { clock },
+            scheduleDelayed = scheduler::schedule,
+        )
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Starboy", artist = "The Weeknd", isPlaying = true))
+        controller.onUpPressed()
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+
+        // Gloved ▼▼ spaced 420 ms apart (inside 450 ms default window) exits WITHOUT pausing Spotify
+        clock += 600L
+        controller.onDownPressed()
+        clock += 420L
+        controller.onDownPressed()
+        scheduler.runAll()
+
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+        assertTrue(spotifyCalls.isEmpty(), "Double-down exit from LIVE_MAP must cancel pending Play/Pause")
+    }
+
+    @Test
+    fun liveMapStartTimeoutReturnsToLauncherWithWarningFeedback() {
+        var clock = 5_000L
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE), StringsPtBr),
+            initialLiveMapReady = true,
+            actionExecutor = XmaxActionExecutor { item, _ ->
+                XmaxActionOutcome.Success(item.label.uppercase(), "Abrindo")
+            },
+            stringsProvider = { StringsPtBr },
+            nowMs = { clock },
+        )
+
+        // Focus Waze and enter LIVE_MAP
+        controller.onDownPressed()
+        controller.onUpPressed()
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+        assertEquals(XmaxAppId.WAZE, controller.state.value.activeLiveMapApp)
+
+        // Startup timeout aborts back to LAUNCHER with warning & keeps Waze focused
+        clock += 6_000L
+        controller.onLiveMapStartTimeout()
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+        assertNull(controller.state.value.activeLiveMapApp)
+        assertEquals(1, controller.state.value.selectedIndex)
+        val warn = controller.state.value.activeFeedback
+        assertNotNull(warn)
+        assertEquals(XmaxFeedbackKind.WARNING, warn.kind)
+        assertEquals(StringsPtBr.tftLiveMapTimeoutTitle, warn.title)
+        assertEquals(StringsPtBr.tftLiveMapTimeoutSubtitle, warn.subtitle)
+    }
+
     private fun buildHandshakeInbound(): ByteArray {
         val secData = ByteArray(16) { 0x0a }
         return NaviLiteCodec.build(1, ServiceType.ESN_UPDATE, PDT_VALUE, "YCCU".encodeToByteArray()) +

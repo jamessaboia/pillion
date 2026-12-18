@@ -125,5 +125,16 @@ class XmaxNavParserTest {
                 ),
             ),
         )
+        // Waze idle background notification (Free Drive without active route)
+        assertNull(
+            XmaxNavParser.parse(
+                RawNavNotification(
+                    title = "Waze",
+                    text = "Ativo. Toque para abrir.",
+                    isOngoing = true,
+                    category = null,
+                ),
+            ),
+        )
     }
 }

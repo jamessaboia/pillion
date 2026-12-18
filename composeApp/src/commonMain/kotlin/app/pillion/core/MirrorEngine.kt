@@ -163,6 +163,12 @@ class MirrorEngine(
             capacity = CONTROL_QUEUE_CAPACITY,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
         )
+        // Separate conflated wakeup signal so outboundControl is NEVER read inside withTimeoutOrNull.
+        val controlSignal = Channel<Unit>(Channel.CONFLATED)
+        fun enqueueControl(frame: OutboundControlFrame) {
+            outboundControl.trySend(frame)
+            controlSignal.trySend(Unit)
+        }
         val responder = DashControlResponder(
             profile = setupProfile,
             roadNameProvider = { roadNameFlow?.value ?: setupProfile.initialRoadName },
@@ -176,7 +182,7 @@ class MirrorEngine(
                     if (!running) return@collect
                     if (next != lastSent) {
                         lastSent = next
-                        outboundControl.trySend(
+                        enqueueControl(
                             OutboundControlFrame(
                                 serviceType = ServiceType.ROAD,
                                 payloadDataType = PDT_POINTER,
@@ -220,7 +226,7 @@ class MirrorEngine(
                         runCatching { responder.onInboundFrame(frame) }
                             .onSuccess { replies ->
                                 for (reply in replies) {
-                                    outboundControl.trySend(reply)
+                                    enqueueControl(reply)
                                 }
                             }
                             .onFailure { Logger.e("dash-in: responder failed for svc=${frame.serviceType}", it) }
@@ -238,6 +244,7 @@ class MirrorEngine(
             } finally {
                 incomingFrames.close()
                 outboundControl.close()
+                controlSignal.close()
             }
         }
         try {
@@ -261,7 +268,7 @@ class MirrorEngine(
             drainOutboundControl(outboundControl)
             if (deduplicateStaticFrames && !contentStreamingAllowed) {
                 pausedTicks++
-                awaitAndDrainOutboundControl(outboundControl, SILENT_SCREEN_POLL_MS)
+                awaitAndDrainOutboundControl(outboundControl, controlSignal, SILENT_SCREEN_POLL_MS)
                 continue
             }
             val jpeg = screen.latestFrame()
@@ -270,7 +277,7 @@ class MirrorEngine(
                     Logger.d("session: waiting for first screen frame")
                     waitedForFrame = true
                 }
-                awaitAndDrainOutboundControl(outboundControl, SILENT_SCREEN_POLL_MS)
+                awaitAndDrainOutboundControl(outboundControl, controlSignal, SILENT_SCREEN_POLL_MS)
                 continue
             }
             val forced = forceResendFrame
@@ -294,7 +301,7 @@ class MirrorEngine(
                         windowStart = now
                         lastStaticLogAt = now
                     }
-                    awaitAndDrainOutboundControl(outboundControl, SILENT_SCREEN_POLL_MS)
+                    awaitAndDrainOutboundControl(outboundControl, controlSignal, SILENT_SCREEN_POLL_MS)
                     continue
                 }
             }
@@ -305,7 +312,7 @@ class MirrorEngine(
                     while (running) {
                         val remaining = deadline - nowMs()
                         if (remaining <= 0L) break
-                        awaitAndDrainOutboundControl(outboundControl, remaining)
+                        awaitAndDrainOutboundControl(outboundControl, controlSignal, remaining)
                     }
                     if (!running) break
                 }
@@ -376,6 +383,7 @@ class MirrorEngine(
             receiver.cancel()
             incomingFrames.cancel()
             outboundControl.cancel()
+            controlSignal.cancel()
         }
     }
 
@@ -388,14 +396,18 @@ class MirrorEngine(
 
     private suspend fun awaitAndDrainOutboundControl(
         outboundControl: ReceiveChannel<OutboundControlFrame>,
+        controlSignal: ReceiveChannel<Unit>,
         maxWaitMs: Long,
     ) {
-        val result = withTimeoutOrNull(maxWaitMs) { outboundControl.receiveCatching() } ?: return
-        val frame = result.getOrNull()
-        if (frame != null) {
-            sendControlFrame(frame)
-            drainOutboundControl(outboundControl)
-        } else if (running) {
+        drainOutboundControl(outboundControl)
+        if (!running || maxWaitMs <= 0L) return
+        // Never call outboundControl.receiveCatching() inside withTimeoutOrNull: if the timeout
+        // expires at the exact millisecond a reply arrives, receiveCatching() can dequeue and drop
+        // the frame silently (a dropped svc=14(ZOOM) permanently locks the XMAX 300 CCU ▲/▼ gate).
+        // Await a conflated wakeup signal instead and drain outboundControl synchronously.
+        val signaled = withTimeoutOrNull(maxWaitMs) { controlSignal.receiveCatching() }
+        drainOutboundControl(outboundControl)
+        if (signaled != null && signaled.isClosed && running) {
             sleepMs(minOf(maxWaitMs, SILENT_SCREEN_POLL_MS))
         }
     }

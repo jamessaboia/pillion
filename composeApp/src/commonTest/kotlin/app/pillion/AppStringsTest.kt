@@ -52,6 +52,19 @@ class AppStringsTest {
 
         assertNotEquals(en.settingsTitle, pt.settingsTitle)
         assertNotEquals(en.homeTagline, pt.homeTagline)
+        assertNotEquals(en.tftLiveMapTimeoutTitle, pt.tftLiveMapTimeoutTitle)
+        assertNotEquals(en.tftLiveMapControlsTitle, pt.tftLiveMapControlsTitle)
+        assertNotEquals(en.roadBarNextTrack, pt.roadBarNextTrack)
+        assertNotEquals(en.roadBarPlaying, pt.roadBarPlaying)
+        assertNotEquals(en.roadBarPaused, pt.roadBarPaused)
+
+        // Yamaha CCU svc=3 font safety: avoid surrogate-pair emojis in roadBar flash copy
+        listOf(en, pt).forEach { s ->
+            listOf(s.roadBarNextTrack, s.roadBarPlaying, s.roadBarPaused).forEach { text ->
+                assertTrue(text.isNotBlank())
+                assertFalse(text.any { it.isHighSurrogate() || it.isLowSurrogate() })
+            }
+        }
     }
 
     @Test

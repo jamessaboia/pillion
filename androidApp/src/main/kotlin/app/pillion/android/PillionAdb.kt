@@ -38,8 +38,9 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
  * [connectDevice]/[autoConnectDevice], and [runShell].
  */
 class PillionAdb private constructor(
-    private val privateKey: PrivateKey,
-    private val certificate: X509Certificate,
+    private val filesDir: File,
+    @Volatile private var privateKey: PrivateKey,
+    @Volatile private var certificate: X509Certificate,
 ) : AbsAdbConnectionManager() {
 
     @Volatile private var connectedViaLoopback = false
@@ -53,11 +54,29 @@ class PillionAdb private constructor(
 
     override fun getPrivateKey(): PrivateKey = privateKey
     override fun getCertificate(): Certificate = certificate
-    override fun getDeviceName(): String = "Pillion"
+    override fun getDeviceName(): String = DEVICE_NAME
 
-    /** Pair once using the code + port from Settings → Wireless debugging → "Pair device with code". */
+    /**
+     * Pair once using the code + port from Settings → Wireless debugging → "Pair device with code".
+     * If the stored certificate still carries the legacy `"CN=Pillion"` subject, transparently
+     * rotate the keypair to `"CN=XMAX Ride"` right before pairing so Android's Paired Devices list
+     * displays **XMAX Ride** without disrupting already-paired devices that never re-enter pairing.
+     */
     fun pairDevice(host: String, pairingPort: Int, pairingCode: String) {
+        upgradeLegacyCertIfNeeded()
         pair(host, pairingPort, pairingCode)
+    }
+
+    @Synchronized
+    private fun upgradeLegacyCertIfNeeded() {
+        val subject = runCatching { certificate.subjectX500Principal.name }.getOrDefault("")
+        if (subject.contains("CN=$DEVICE_NAME", ignoreCase = true)) return
+        Logger.d("adb: upgrading legacy cert ($subject) -> CN=$DEVICE_NAME before new pairing")
+        val (newKey, newCert) = generateKeyPairAndCert()
+        File(filesDir, KEY_FILE_NAME).writeBytes(PKCS8EncodedKeySpec(newKey.encoded).encoded)
+        File(filesDir, CERT_FILE_NAME).writeBytes(newCert.encoded)
+        privateKey = newKey
+        certificate = newCert
     }
 
     /** Connect using the host + port shown on the main Wireless debugging screen. */
@@ -139,6 +158,10 @@ class PillionAdb private constructor(
     }
 
     companion object {
+        const val DEVICE_NAME = "XMAX Ride"
+        private const val KEY_FILE_NAME = "adb_key.pk8"
+        private const val CERT_FILE_NAME = "adb_cert.der"
+
         /** Loopback adb (always up, no Wi-Fi) once [enableTcpip] has run. */
         const val LOOPBACK_HOST = "127.0.0.1"
         const val TCPIP_PORT = 5555
@@ -154,19 +177,19 @@ class PillionAdb private constructor(
             }
 
         private fun build(context: Context): PillionAdb {
-            val keyFile = File(context.filesDir, "adb_key.pk8")
-            val certFile = File(context.filesDir, "adb_cert.der")
+            val keyFile = File(context.filesDir, KEY_FILE_NAME)
+            val certFile = File(context.filesDir, CERT_FILE_NAME)
             if (keyFile.exists() && certFile.exists()) {
                 // A write cut short (e.g. full storage) leaves empty files; regenerate rather than throw
                 // forever — the phone just needs pairing again.
                 loadKeyAndCert(keyFile, certFile)
-                    .onSuccess { (key, cert) -> return PillionAdb(key, cert) }
+                    .onSuccess { (key, cert) -> return PillionAdb(context.filesDir, key, cert) }
                     .onFailure { Logger.e("adb: stored key unreadable, generating a new one (re-pair needed)", it) }
             }
             val (key, cert) = generateKeyPairAndCert()
             keyFile.writeBytes(PKCS8EncodedKeySpec(key.encoded).encoded)
             certFile.writeBytes(cert.encoded)
-            return PillionAdb(key, cert)
+            return PillionAdb(context.filesDir, key, cert)
         }
 
         private fun loadKeyAndCert(keyFile: File, certFile: File) = runCatching {
@@ -183,7 +206,7 @@ class PillionAdb private constructor(
             val now = System.currentTimeMillis()
             val notBefore = Date(now)
             val notAfter = Date(now + 30L * 365 * 24 * 60 * 60 * 1000) // ~30y
-            val subject = X500Name("CN=Pillion")
+            val subject = X500Name("CN=$DEVICE_NAME")
             // A local provider instance — not registered globally, so it can't clash with Android's
             // relocated BouncyCastle.
             val provider = BouncyCastleProvider()

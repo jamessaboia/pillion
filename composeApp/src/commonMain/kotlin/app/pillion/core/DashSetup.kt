@@ -29,6 +29,9 @@ data class DashState(val stage: DashStage = DashStage.Idle, val message: String?
 interface DashSetup {
     val state: StateFlow<DashState>
 
+    /** Request notification permission upfront when entering the setup wizard (no-op if already granted). */
+    fun ensureNotificationPermission() {}
+
     /** Start pairing service discovery and show the notification used to enter the pairing code. */
     fun startPairingAssistant()
 
