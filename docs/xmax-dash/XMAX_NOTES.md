@@ -92,3 +92,11 @@ Record only real observations gathered from testing with the bike and phone.
     - 18/18 earlier `svc=51`/`52` presses emitted `dash-out: svc=14(ZOOM)`, but press #19 (`12:37:42.368`, `svc=51` opening Waze during `deduplicateStaticFrames` 15 ms static-hold loop) **never emitted `dash-out: svc=14(ZOOM)`**!
     - **Exact bug (`MirrorEngine.awaitAndDrainOutboundControl`):** `withTimeoutOrNull(15L) { outboundControl.receiveCatching() }` timed out at the exact millisecond `receiver` enqueued `svc=14(ZOOM)`, popping and silently dropping the frame — permanently gating Yamaha's CCU ▲/▼ buttons until `Hold Select → Parar navegação → Back/Home` triggered `svc=55` (which sent a fresh `svc=14(ZOOM)`).
     - **Permanent fix:** Separated a conflated `controlSignal = Channel<Unit>(Channel.CONFLATED)` for timeout waits and drained `outboundControl` exclusively via non-cancellable `tryReceive()` before and after the wait (mathematically impossible to drop a control reply on timeout). Also filtered Waze's idle notification (`"Ativo. Toque para abrir."`) in `XmaxNavParser` so it doesn't overwrite Spotify track titles on `svc=3`.
+
+## Deferred Investigations (Future Specs)
+- **Brief TFT dark blinks ("escurece e volta") on both Menu (`2 fps`) and Live Map (`7–8 fps`):**
+  - Observed intermittently even with zero `IMAGE_ACK_TIMEOUT`s, zero RFCOMM drops, and zero black frames from our renderer. SPEC-06 already proved lowering JPEG quality (`42 → 34`) does **not** fix it — **constraint: do not degrade image sharpness/quality**.
+  - **Hypotheses to investigate in a future dedicated spec:**
+    1. Spacing `staticFrameKeepaliveMs` (`500 ms` → `2500–3000 ms`, safely below the `~5–13 s` CCU spinner watchdog) to reduce unnecessary CCU framebuffer decodes on static screens.
+    2. Checking whether blinks correlate with `svc=3 (ROAD)` / control frames interleaved with `IMAGE_FRAME_UPDATE`, or `DAY_NIGHT (svc=31)` / ambient light sensor transitions.
+    3. Comparing 30 s side-by-side against official **Garmin StreetCross** on the same Yamaha XMAX 300 (2026) to confirm whether it is CCU firmware behavior or a wire/JPEG header difference.
