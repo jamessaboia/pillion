@@ -33,10 +33,12 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
         val current = runCatching { activeNotifications.orEmpty().toList() }.getOrDefault(emptyList())
         synchronized(navLock) {
             navEntries.clear()
+            activeNavPackagesByKey.clear()
             for (sbn in current) {
                 if (sbn.packageName in NAV_PACKAGES) {
                     val parsed = parseNavNotification(sbn)
                     if (parsed != null) navEntries[sbn.key] = parsed
+                    updateNavPackageLocked(sbn, parsed)
                 }
             }
             publishLatestLocked()
@@ -46,6 +48,7 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         synchronized(navLock) {
             navEntries.clear()
+            activeNavPackagesByKey.clear()
             publishLatestLocked()
         }
         super.onListenerDisconnected()
@@ -60,6 +63,7 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
             } else {
                 navEntries.remove(sbn.key)
             }
+            updateNavPackageLocked(sbn, parsed)
             publishLatestLocked()
         }
     }
@@ -67,9 +71,31 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (sbn == null || sbn.packageName !in NAV_PACKAGES) return
         synchronized(navLock) {
-            if (navEntries.remove(sbn.key) != null) {
+            val removedNav = navEntries.remove(sbn.key) != null
+            val removedPkg = activeNavPackagesByKey.remove(sbn.key) != null
+            if (removedNav || removedPkg) {
                 publishLatestLocked()
             }
+        }
+    }
+
+    private fun updateNavPackageLocked(sbn: StatusBarNotification, parsed: XmaxNavGuidance?) {
+        val notification = sbn.notification
+        val isOngoing = sbn.isOngoing ||
+            (notification != null && (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        val eligibleForAutoPromote = when (sbn.packageName) {
+            PKG_GOOGLE_MAPS -> parsed != null
+            // Waze does not expose TBT text in Android notifications, only an ongoing session banner
+            // while actively open/navigating; track it for CarPlay auto-promote without polluting svc=3.
+            PKG_WAZE -> parsed != null || isOngoing
+            else -> false
+        }
+        if (eligibleForAutoPromote) {
+            // Re-insert so the most recently updated nav app stays last (highest priority).
+            activeNavPackagesByKey.remove(sbn.key)
+            activeNavPackagesByKey[sbn.key] = sbn.packageName
+        } else {
+            activeNavPackagesByKey.remove(sbn.key)
         }
     }
 
@@ -146,11 +172,16 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
         private val NAV_PACKAGES = setOf(PKG_GOOGLE_MAPS, PKG_WAZE)
         private val navLock = Any()
         private val navEntries = LinkedHashMap<String, XmaxNavGuidance>()
+        private val activeNavPackagesByKey = LinkedHashMap<String, String>()
         @Volatile private var lastNavDiagSig: String? = null
 
         private val _activeNavigation = MutableStateFlow<XmaxNavGuidance?>(null)
         /** Live Google Maps Turn-by-Turn state observed by CaptureService & MainActivity preview. */
         val activeNavigation: StateFlow<XmaxNavGuidance?> = _activeNavigation.asStateFlow()
+
+        private val _activeNavAppPackage = MutableStateFlow<String?>(null)
+        /** Most recently active navigation app package (Maps route or Waze ongoing session) for CarPlay auto-promote. */
+        val activeNavAppPackage: StateFlow<String?> = _activeNavAppPackage.asStateFlow()
 
         private fun publishLatestLocked() {
             val latest = navEntries.values.lastOrNull()
@@ -164,6 +195,11 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
                             "road=${latest.roadName} eta=${latest.eta}",
                     )
                 }
+            }
+            val latestPkg = activeNavPackagesByKey.values.lastOrNull()
+            if (_activeNavAppPackage.value != latestPkg) {
+                _activeNavAppPackage.value = latestPkg
+                Logger.d("xmax-dash: active nav app package=${latestPkg ?: "none"}")
             }
         }
     }

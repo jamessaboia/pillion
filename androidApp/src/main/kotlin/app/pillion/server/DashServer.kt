@@ -124,6 +124,8 @@ object DashServer {
     @Volatile private var latestSeq = 0L
     @Volatile private var detachedSeq = 0L
     @Volatile private var promotedAtMs = 0L
+    @Volatile private var hadNonEmptyFrame = false
+    @Volatile private var consecutiveEmptyFrames = 0
 
     // Battery: encode only while a foreground app is promoted (phone locked). Idle otherwise.
     @Volatile private var capturing = false
@@ -145,6 +147,9 @@ object DashServer {
     private const val KEEP_ALIVE_MS = 3000L // poke the dash display group well under its ~10s idle timeout
     private const val DETACH_GRACE_MS = 5000L // allow cold-start apps (Waze GL) to register their task before detach checks
     private const val APP_SWITCH_SETTLE_MS = 150L
+    /** Matches XmaxHybridScreenSource empty-black threshold; transient 1-2 frame GL swaps stay below this. */
+    private const val TRANSIENT_EMPTY_FRAME_MAX_BYTES = 1800
+    private const val MAX_TRANSIENT_EMPTY_FRAMES = 2
     private val PANEL_OFF_RETRY_DELAYS_MS = longArrayOf(700L, 1500L)
     private const val DISPLAY_ON_WAIT_MS = 800L
 
@@ -229,6 +234,19 @@ object DashServer {
             val encodeStart = System.currentTimeMillis()
             val jpeg = toJpeg(image)
             val encodeMs = System.currentTimeMillis() - encodeStart
+            if (jpeg.size <= TRANSIENT_EMPTY_FRAME_MAX_BYTES) {
+                if (hadNonEmptyFrame && consecutiveEmptyFrames < MAX_TRANSIENT_EMPTY_FRAMES) {
+                    consecutiveEmptyFrames++
+                    if (consecutiveEmptyFrames == 1) {
+                        Log.d(TAG, "encode: suppressed transient dark frame (${jpeg.size} B)")
+                    }
+                    return
+                }
+                consecutiveEmptyFrames++
+            } else {
+                hadNonEmptyFrame = true
+                consecutiveEmptyFrames = 0
+            }
             latestJpeg = jpeg
             latestSeq++
             logEncodeStats(jpeg.size, encodeMs)
@@ -482,6 +500,8 @@ object DashServer {
         relocateApp(component, displayId)
         lastComponent = component
         promotedAtMs = android.os.SystemClock.uptimeMillis()
+        hadNonEmptyFrame = false
+        consecutiveEmptyFrames = 0
         capturing = true
         if (!switchingPackage && latestJpeg != null) {
             // Re-promoting a static app already on the VD: bump latestSeq so serveClient re-emits
@@ -1091,6 +1111,8 @@ object DashServer {
     /** Move the app back to the phone and stop encoding (phone unlocked). */
     private fun demoteApp() {
         capturing = false
+        hadNonEmptyFrame = false
+        consecutiveEmptyFrames = 0
         stopPanelOffRetries()
         stopHeartbeat()
         latestJpeg = null

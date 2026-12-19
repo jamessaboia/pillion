@@ -459,4 +459,236 @@ class DashControlResponderTest {
             job.cancel()
         }
     }
+
+    @Test
+    fun mirror_engine_flushes_zoom_reply_immediately_while_awaiting_image_ack() {
+        val zoomOutFrame = NaviLiteCodec.build(1, ServiceType.APP_MAP_ZOOM_OUT_REQUEST, PDT_VALUE, byteArrayOf())
+        val channel = RecordingChannel(
+            initialInbound = esnFrame + secDataFrame,
+            onImageSent = { seq, enqueue ->
+                // Hold IMAGE_ACK back intentionally; inject svc=52 while awaitImageAck() is blocked.
+                if (seq == 1) enqueue(zoomOutFrame)
+            },
+        )
+        val job = Job()
+        val engine = MirrorEngine(
+            channel = channel,
+            screen = RepeatingTestScreen(),
+            setupProfile = DashSetupProfile.XMAX_PROBE,
+        )
+        try {
+            engine.start(CoroutineScope(job))
+            assertTrue(awaitReplyCondition(3000) { channel.imagesWritten >= 1 }, "first image never sent")
+            // Handshake (14) + Image #1 (1) + immediate svc=14 ZOOM reply (1) = 16 writes BEFORE any IMAGE_ACK!
+            assertTrue(
+                awaitReplyCondition(600) { channel.totalWrites >= 16 },
+                "svc=14 ZOOM reply blocked behind in-flight IMAGE_ACK (writes=${channel.totalWrites})",
+            )
+            val written = channel.drainWritten()
+            written.forEach(::assertValidWireFrame)
+            val zoomFrames = written.filter { NaviLiteCodec.serviceTypeAt(it, 0) == ServiceType.ZOOM }
+            // 1 from handshake + 1 immediate reply while awaiting IMAGE_ACK
+            assertEquals(2, zoomFrames.size)
+            assertEquals(11, NaviLiteCodec.payloadAt(zoomFrames.last(), 0)[0].toInt() and 0xff)
+            assertFalse(channel.concurrentWriteDetected)
+        } finally {
+            engine.stop()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun mirror_engine_reconnects_after_svc56_pause_and_rfcomm_disconnect() {
+        val pauseFrame = NaviLiteCodec.build(
+            1,
+            ServiceType.APP_STOP_CONTENT_UPDATE_REQUEST,
+            PDT_VALUE,
+            byteArrayOf(0x01, 0x00),
+        )
+        val channel = object : ByteChannel {
+            private val queued = Channel<ByteArray>(Channel.UNLIMITED)
+            private var current = ByteArray(0)
+            private var offset = 0
+            @Volatile var openCount = 0
+            @Volatile var disconnected = false
+            @Volatile var sentPause = false
+
+            override fun open() {
+                openCount++
+                disconnected = false
+                current = esnFrame + secDataFrame
+                offset = 0
+            }
+
+            override fun write(bytes: ByteArray) {
+                if (bytes.size >= NaviLiteCodec.HEADER_SIZE + NaviLiteCodec.CRC_SIZE &&
+                    NaviLiteCodec.hasMagicAt(bytes, 0) &&
+                    NaviLiteCodec.serviceTypeAt(bytes, 0) == ServiceType.IMAGE
+                ) {
+                    val payload = NaviLiteCodec.payloadAt(bytes, 0)
+                    val seq = (payload[1].toInt() and 0xff) or ((payload[2].toInt() and 0xff) shl 8)
+                    val ack = NaviLiteCodec.build(
+                        6,
+                        ServiceType.IMAGE_ACK,
+                        PDT_VALUE,
+                        byteArrayOf((seq and 0xff).toByte(), ((seq ushr 8) and 0xff).toByte()),
+                    )
+                    queued.trySend(ack)
+                    if (!sentPause && openCount == 1) {
+                        sentPause = true
+                        queued.trySend(pauseFrame)
+                    }
+                }
+            }
+
+            override fun read(buffer: ByteArray): Int {
+                while (!disconnected) {
+                    if (offset < current.size) {
+                        val n = minOf(buffer.size, current.size - offset)
+                        current.copyInto(buffer, 0, offset, offset + n)
+                        offset += n
+                        return n
+                    }
+                    val next = queued.tryReceive().getOrNull()
+                    if (next != null) {
+                        current = next
+                        offset = 0
+                    } else {
+                        sleepMs(5)
+                    }
+                }
+                return -1
+            }
+
+            override fun close() {
+                disconnected = true
+            }
+        }
+        val job = Job()
+        val engine = MirrorEngine(
+            channel = channel,
+            screen = RepeatingTestScreen(),
+            deduplicateStaticFrames = true,
+            staticFrameKeepaliveMs = 500L,
+            retryInitialConnection = true,
+        )
+        try {
+            engine.start(CoroutineScope(job))
+            assertTrue(
+                awaitReplyCondition(5000) { engine.state.value is MirrorState.Streaming && channel.sentPause },
+                "session did not reach Streaming + svc=56 pause",
+            )
+            // Allow svc=56 to be processed by receiver before simulating ACL_DISCONNECTED.
+            sleepMs(80)
+            channel.disconnected = true
+            // Engine must exit paused streamLoop and reconnect automatically (openCount >= 2).
+            assertTrue(
+                awaitReplyCondition(5000) { channel.openCount >= 2 },
+                "engine stayed stuck after svc=56 + disconnect (openCount=${channel.openCount}, state=${engine.state.value})",
+            )
+        } finally {
+            engine.stop()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun mirror_engine_enforces_min_inter_frame_gap_after_image_ack() {
+        var frameCounter = 0
+        val changingScreen = object : ScreenSource {
+            override fun start() {}
+            override fun latestFrame(): ByteArray {
+                frameCounter++
+                return byteArrayOf(0xff.toByte(), 0xd8.toByte(), (frameCounter and 0xff).toByte(), 0xff.toByte(), 0xd9.toByte())
+            }
+            override fun stop() {}
+        }
+        val sendTimes = mutableListOf<Long>()
+        val channel = RecordingChannel(
+            initialInbound = esnFrame + secDataFrame,
+            onImageSent = { seq, enqueue ->
+                sendTimes += nowMs()
+                enqueue(
+                    NaviLiteCodec.build(
+                        6,
+                        ServiceType.IMAGE_ACK,
+                        PDT_VALUE,
+                        byteArrayOf((seq and 0xff).toByte(), ((seq ushr 8) and 0xff).toByte()),
+                    ),
+                )
+            },
+        )
+        val job = Job()
+        val engine = MirrorEngine(
+            channel = channel,
+            screen = changingScreen,
+            maxFps = 30,
+            minInterFrameGapMs = 120L,
+        )
+        try {
+            engine.start(CoroutineScope(job))
+            assertTrue(awaitReplyCondition(3000) { channel.imagesWritten >= 3 }, "did not send 3 images")
+            val spanMs = sendTimes[2] - sendTimes[0]
+            assertTrue(spanMs >= 210L, "expected >=210ms across 3 frames with 120ms post-ACK gap, got ${spanMs}ms")
+        } finally {
+            engine.stop()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun mirror_engine_raises_channel_busy_hint_after_fast_rejections_and_clears_on_connect() {
+        val channel = object : ByteChannel {
+            @Volatile var attempts = 0
+            @Volatile var closed = false
+            private var offset = 0
+            private val inbound = esnFrame + secDataFrame
+
+            override fun open() {
+                attempts++
+                if (attempts <= 3) throw RuntimeException("RFCOMM channel=1 rejected fast")
+                closed = false
+                offset = 0
+            }
+
+            override fun write(bytes: ByteArray) {}
+
+            override fun read(buffer: ByteArray): Int {
+                while (!closed) {
+                    if (offset < inbound.size) {
+                        val n = minOf(buffer.size, inbound.size - offset)
+                        inbound.copyInto(buffer, 0, offset, offset + n)
+                        offset += n
+                        return n
+                    }
+                    sleepMs(10)
+                }
+                return -1
+            }
+
+            override fun close() {
+                closed = true
+            }
+        }
+        val job = Job()
+        val engine = MirrorEngine(
+            channel = channel,
+            screen = SilentTestScreen(),
+            retryInitialConnection = true,
+        )
+        try {
+            engine.start(CoroutineScope(job))
+            assertTrue(
+                awaitReplyCondition(6000) { engine.channelBusyHint.value },
+                "channelBusyHint did not trigger after 3 fast rejections (attempts=${channel.attempts})",
+            )
+            assertTrue(
+                awaitReplyCondition(4000) { channel.attempts >= 4 && !engine.channelBusyHint.value },
+                "channelBusyHint did not clear after successful connect",
+            )
+        } finally {
+            engine.stop()
+            job.cancel()
+        }
+    }
 }

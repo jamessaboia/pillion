@@ -684,6 +684,81 @@ class XmaxDashControllerTest {
         assertEquals(StringsPtBr.tftLiveMapTimeoutSubtitle, warn.subtitle)
     }
 
+    @Test
+    fun auto_enter_live_map_promotes_from_launcher_and_respects_spotify_deck_and_readiness() {
+        var now = 1_000L
+        val items = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE, PKG_SPOTIFY), StringsPtBr)
+        val controller = XmaxDashController(
+            initialItems = items,
+            initialLiveMapReady = false,
+            stringsProvider = { StringsPtBr },
+            nowMs = { now },
+        )
+
+        // Cannot auto-enter when Live Map helper is not ready
+        assertFalse(controller.autoEnterLiveMap(XmaxAppId.GOOGLE_MAPS))
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+
+        controller.setLiveMapReady(true)
+        // Spotify is not a Live Map target
+        assertFalse(controller.autoEnterLiveMap(XmaxAppId.SPOTIFY))
+
+        // Enter SPOTIFY_DECK: auto-promote must NOT hijack Spotify deck
+        controller.onDownPressed() // Waze
+        controller.onDownPressed() // Spotify
+        controller.onUpPressed() // Enter SPOTIFY_DECK
+        assertEquals(XmaxDeckMode.SPOTIFY_DECK, controller.state.value.deckMode)
+        assertFalse(controller.autoEnterLiveMap(XmaxAppId.WAZE))
+        assertEquals(XmaxDeckMode.SPOTIFY_DECK, controller.state.value.deckMode)
+
+        // Return to LAUNCHER -> autoEnterLiveMap(WAZE) focuses Waze and enters LIVE_MAP
+        controller.confirmSelected()
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+        assertTrue(controller.autoEnterLiveMap(XmaxAppId.WAZE))
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+        assertEquals(XmaxAppId.WAZE, controller.state.value.activeLiveMapApp)
+        assertEquals(XmaxAppId.WAZE, controller.state.value.selectedItem?.id)
+        assertEquals(StringsPtBr.tftLiveMapOpeningSubtitle, controller.state.value.activeFeedback?.subtitle)
+    }
+
+    @Test
+    fun manual_live_map_exit_invokes_callback_only_on_user_exit() {
+        var now = 1_000L
+        var manualExits = 0
+        val items = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE, PKG_SPOTIFY), StringsPtBr)
+        val controller = XmaxDashController(
+            initialItems = items,
+            initialLiveMapReady = true,
+            stringsProvider = { StringsPtBr },
+            nowMs = { now },
+            scheduleDelayed = { _, _ -> {} },
+            onManualLiveMapExit = { manualExits++ },
+        )
+
+        // Enter LIVE_MAP -> exit via double-down (▼▼) increments manualExits
+        assertTrue(controller.autoEnterLiveMap(XmaxAppId.GOOGLE_MAPS))
+        controller.onDownPressed()
+        now += 150L
+        controller.onDownPressed()
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+        assertEquals(1, manualExits)
+
+        // Enter LIVE_MAP -> exit via svc=49 increments manualExits
+        assertTrue(controller.autoEnterLiveMap(XmaxAppId.WAZE))
+        controller.confirmSelected()
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+        assertEquals(2, manualExits)
+
+        // System demote / close must NOT trigger manual exit suppression
+        assertTrue(controller.autoEnterLiveMap(XmaxAppId.GOOGLE_MAPS))
+        controller.onLiveMapDemoted()
+        assertEquals(2, manualExits)
+
+        assertTrue(controller.autoEnterLiveMap(XmaxAppId.GOOGLE_MAPS))
+        controller.onLiveMapClosed()
+        assertEquals(2, manualExits)
+    }
+
     private fun buildHandshakeInbound(): ByteArray {
         val secData = ByteArray(16) { 0x0a }
         return NaviLiteCodec.build(1, ServiceType.ESN_UPDATE, PDT_VALUE, "YCCU".encodeToByteArray()) +

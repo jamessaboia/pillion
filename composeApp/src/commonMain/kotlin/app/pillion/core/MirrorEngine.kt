@@ -18,6 +18,8 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -37,9 +39,13 @@ class MirrorEngine(
     private val roadNameFlow: StateFlow<String>? = null,
     private val deduplicateStaticFrames: Boolean = false,
     private val staticFrameKeepaliveMs: Long = 0L,
+    private val minInterFrameGapMs: Long = 0L,
 ) {
     private val _state = MutableStateFlow<MirrorState>(MirrorState.Idle)
     val state: StateFlow<MirrorState> = _state.asStateFlow()
+    private val _channelBusyHint = MutableStateFlow(false)
+    /** True when repeated fast (<800ms) RFCOMM connect rejections suggest another app holds the SPP slot. */
+    val channelBusyHint: StateFlow<Boolean> = _channelBusyHint.asStateFlow()
 
     private val minIntervalMs: Long = if (maxFps in 1..59) 1000L / maxFps else 0L
     private var job: Job? = null
@@ -52,6 +58,7 @@ class MirrorEngine(
     fun start(scope: CoroutineScope) {
         if (job != null) return
         running = true
+        _channelBusyHint.value = false
         _state.value = MirrorState.Connecting
         job = scope.launch(Dispatchers.Default) {
             try {
@@ -65,12 +72,20 @@ class MirrorEngine(
                 // resume, so a drop is a brief reconnect instead of a dead session. Only stop() ends it.
                 var connectedOnce = false
                 var initialFailures = 0
+                var consecutiveFastRejects = 0
                 while (running) {
+                    var openingTransport = false
+                    var connectStartedAt = 0L
                     try {
                         _state.value = MirrorState.Connecting
                         if (!running) break
                         Logger.d("session: connecting transport")
+                        openingTransport = true
+                        connectStartedAt = nowMs()
                         channel.open()
+                        openingTransport = false
+                        consecutiveFastRejects = 0
+                        _channelBusyHint.value = false
                         // Stop may arrive while a blocking RFCOMM connect is in progress.
                         // Never start a handshake on a transport opened after shutdown.
                         if (!running) break
@@ -91,6 +106,21 @@ class MirrorEngine(
                         if (!running) break
                         if (!connectedOnce && !retryInitialConnection) {
                             throw t // normal mirror: first failure remains fatal
+                        }
+                        if (openingTransport) {
+                            val elapsedMs = nowMs() - connectStartedAt
+                            if (elapsedMs < FAST_REJECT_THRESHOLD_MS) {
+                                consecutiveFastRejects++
+                                if (consecutiveFastRejects >= FAST_REJECT_HINT_COUNT && !_channelBusyHint.value) {
+                                    Logger.d(
+                                        "session: $consecutiveFastRejects fast RFCOMM rejections (<${FAST_REJECT_THRESHOLD_MS}ms); channel may be busy",
+                                    )
+                                    _channelBusyHint.value = true
+                                }
+                            } else {
+                                consecutiveFastRejects = 0
+                                _channelBusyHint.value = false
+                            }
                         }
                         if (!connectedOnce) {
                             initialFailures++
@@ -117,6 +147,7 @@ class MirrorEngine(
                 if (running) _state.value = MirrorState.Error(t.message ?: "connection lost")
             } finally {
                 running = false
+                _channelBusyHint.value = false
                 runCatching { screen.stop() }
                 runCatching { channel.close() }
             }
@@ -150,31 +181,69 @@ class MirrorEngine(
 
     fun stop() {
         running = false
+        _channelBusyHint.value = false
         runCatching { channel.close() } // unblocks the blocking reader
         job = null
         _state.value = MirrorState.Idle
+    }
+
+    private sealed interface OutboundCommand {
+        data class Send(val frame: OutboundControlFrame) : OutboundCommand
+        data object ForceImageRefresh : OutboundCommand
+    }
+
+    private class StreamHealth {
+        @Volatile var receiverEnded = false
+        @Volatile var receiverFailure: Throwable? = null
+        @Volatile var writerEnded = false
+        @Volatile var writerFailure: Throwable? = null
     }
 
     private suspend fun streamLoop(reader: FrameReader) = coroutineScope {
         // FrameReader.next() is blocking I/O: a coroutine timeout around it would not interrupt
         // the read. Keep a single dedicated reader and let the sender time out on its channel.
         val incomingFrames = Channel<NaviFrameView>(Channel.BUFFERED)
-        val outboundControl = Channel<OutboundControlFrame>(
+        val outboundCommands = Channel<OutboundCommand>(
             capacity = CONTROL_QUEUE_CAPACITY,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
         )
-        // Separate conflated wakeup signal so outboundControl is NEVER read inside withTimeoutOrNull.
-        val controlSignal = Channel<Unit>(Channel.CONFLATED)
-        fun enqueueControl(frame: OutboundControlFrame) {
-            outboundControl.trySend(frame)
-            controlSignal.trySend(Unit)
+        // Guards atomic per-frame writes on RFCOMM so priority control replies (e.g. svc=14 ZOOM)
+        // flush immediately during an in-flight IMAGE_ACK without ever interleaving frame bytes.
+        val writeMutex = Mutex()
+        val health = StreamHealth()
+
+        fun checkTransportAlive() {
+            if (running && (health.receiverEnded || health.writerEnded)) {
+                throw (health.receiverFailure ?: health.writerFailure ?: IllegalStateException("RFCOMM stream closed"))
+            }
         }
+
         val responder = DashControlResponder(
             profile = setupProfile,
             roadNameProvider = { roadNameFlow?.value ?: setupProfile.initialRoadName },
         )
         contentStreamingAllowed = true
         forceResendFrame = false
+
+        val controlWriter = launch(ioDispatcher) {
+            try {
+                for (cmd in outboundCommands) {
+                    if (!running) break
+                    when (cmd) {
+                        is OutboundCommand.Send -> sendControlFrame(cmd.frame, writeMutex)
+                        OutboundCommand.ForceImageRefresh -> forceResendFrame = true
+                    }
+                }
+            } catch (t: Throwable) {
+                if (running) {
+                    health.writerFailure = t
+                    runCatching { channel.close() }
+                }
+            } finally {
+                health.writerEnded = true
+            }
+        }
+
         val roadNameCollector = roadNameFlow?.let { flow ->
             launch(Dispatchers.Default) {
                 var lastSent = setupProfile.initialRoadName
@@ -182,11 +251,13 @@ class MirrorEngine(
                     if (!running) return@collect
                     if (next != lastSent) {
                         lastSent = next
-                        enqueueControl(
-                            OutboundControlFrame(
-                                serviceType = ServiceType.ROAD,
-                                payloadDataType = PDT_POINTER,
-                                payload = DashControlResponder.roadNamePayload(next),
+                        outboundCommands.trySend(
+                            OutboundCommand.Send(
+                                OutboundControlFrame(
+                                    serviceType = ServiceType.ROAD,
+                                    payloadDataType = PDT_POINTER,
+                                    payload = DashControlResponder.roadNamePayload(next),
+                                ),
                             ),
                         )
                     }
@@ -226,25 +297,28 @@ class MirrorEngine(
                         runCatching { responder.onInboundFrame(frame) }
                             .onSuccess { replies ->
                                 for (reply in replies) {
-                                    enqueueControl(reply)
+                                    outboundCommands.trySend(OutboundCommand.Send(reply))
                                 }
                             }
                             .onFailure { Logger.e("dash-in: responder failed for svc=${frame.serviceType}", it) }
                         if (resumeImageRefresh) {
-                            // Signal frame repaint AFTER control replies are queued so NAV_STATUS/ZOOM/ROAD
-                            // always flush onto RFCOMM before the refreshed JPEG.
-                            forceResendFrame = true
+                            // Ordered behind control replies so NAV_STATUS/GPS/APP_SETTING/ZOOM/ROAD
+                            // always finish writing to RFCOMM before the refreshed JPEG sends.
+                            outboundCommands.trySend(OutboundCommand.ForceImageRefresh)
                         }
                         runCatching { onInboundFrame(frame) }
                             .onFailure { Logger.e("dash-in: observer failed for svc=${frame.serviceType}", it) }
                     }
                 }
             } catch (t: Throwable) {
-                if (running) incomingFrames.close(t)
+                if (running) {
+                    health.receiverFailure = t
+                    incomingFrames.close(t)
+                }
             } finally {
+                health.receiverEnded = true
                 incomingFrames.close()
-                outboundControl.close()
-                controlSignal.close()
+                outboundCommands.close()
             }
         }
         try {
@@ -253,6 +327,7 @@ class MirrorEngine(
         // ACK returns) buffered a frame ahead and added a whole round-trip of latency on slower
         // dashes — visible as constant lag regardless of fps — which isn't worth the peak throughput.
         var lastSend = 0L
+        var lastAckAt = 0L
         var lastSentFrame: ByteArray? = null
         var hasPublishedStreaming = false
         var waitedForFrame = false
@@ -263,12 +338,14 @@ class MirrorEngine(
         var lastStaticLogAt = windowStart
         var ackMsTotal = 0L
         var ackMsMax = 0L
+        var frameKbMin = Int.MAX_VALUE
+        var frameKbMax = 0
         var consecutiveTimeouts = 0
         while (running) {
-            drainOutboundControl(outboundControl)
+            checkTransportAlive()
             if (deduplicateStaticFrames && !contentStreamingAllowed) {
                 pausedTicks++
-                awaitAndDrainOutboundControl(outboundControl, controlSignal, SILENT_SCREEN_POLL_MS)
+                delay(SILENT_SCREEN_POLL_MS)
                 continue
             }
             val jpeg = screen.latestFrame()
@@ -277,7 +354,7 @@ class MirrorEngine(
                     Logger.d("session: waiting for first screen frame")
                     waitedForFrame = true
                 }
-                awaitAndDrainOutboundControl(outboundControl, controlSignal, SILENT_SCREEN_POLL_MS)
+                delay(SILENT_SCREEN_POLL_MS)
                 continue
             }
             val forced = forceResendFrame
@@ -298,26 +375,32 @@ class MirrorEngine(
                         pausedTicks = 0
                         ackMsTotal = 0L
                         ackMsMax = 0L
+                        frameKbMin = Int.MAX_VALUE
+                        frameKbMax = 0
                         windowStart = now
                         lastStaticLogAt = now
                     }
-                    awaitAndDrainOutboundControl(outboundControl, controlSignal, SILENT_SCREEN_POLL_MS)
+                    delay(SILENT_SCREEN_POLL_MS)
                     continue
                 }
             }
-            if (minIntervalMs > 0L && !forced && lastSend > 0L) {
-                val wait = minIntervalMs - (nowMs() - lastSend)
+            if (!forced) {
+                val now = nowMs()
+                val intervalWait = if (minIntervalMs > 0L && lastSend > 0L) minIntervalMs - (now - lastSend) else 0L
+                val postAckWait = if (minInterFrameGapMs > 0L && lastAckAt > 0L) minInterFrameGapMs - (now - lastAckAt) else 0L
+                val wait = maxOf(intervalWait, postAckWait)
                 if (wait > 0L) {
-                    val deadline = nowMs() + wait
-                    while (running) {
+                    val deadline = now + wait
+                    while (running && !forceResendFrame) {
+                        checkTransportAlive()
                         val remaining = deadline - nowMs()
                         if (remaining <= 0L) break
-                        awaitAndDrainOutboundControl(outboundControl, controlSignal, remaining)
+                        delay(minOf(remaining, SILENT_SCREEN_POLL_MS))
                     }
                     if (!running) break
+                    checkTransportAlive()
                 }
             }
-            drainOutboundControl(outboundControl)
             if (deduplicateStaticFrames && !contentStreamingAllowed) {
                 pausedTicks++
                 continue
@@ -326,8 +409,10 @@ class MirrorEngine(
             val sentAt = nowMs()
             lastSend = sentAt
             val sentSeq = seq and 0xffff
-            sendImage(jpeg)
+            sendImage(jpeg, writeMutex)
             lastFrameKb = jpeg.size / 1024
+            if (lastFrameKb < frameKbMin) frameKbMin = lastFrameKb
+            if (lastFrameKb > frameKbMax) frameKbMax = lastFrameKb
             if (seq == 2) Logger.d("session: first image sent (${jpeg.size} bytes)")
             // Match only this image's ACK. A late or malformed ACK must not unblock a later image,
             // and unrelated messages must not restart the 2-second deadline.
@@ -348,7 +433,9 @@ class MirrorEngine(
                 Logger.d("session: IMAGE_ACK recovered seq=$sentSeq after $consecutiveTimeouts timeout(s)")
                 consecutiveTimeouts = 0
             }
-            val ackMs = nowMs() - sentAt
+            val ackAt = nowMs()
+            lastAckAt = ackAt
+            val ackMs = ackAt - sentAt
             ackMsTotal += ackMs
             if (ackMs > ackMsMax) ackMsMax = ackMs
             acks++
@@ -356,22 +443,29 @@ class MirrorEngine(
                 hasPublishedStreaming = true
                 _state.value = MirrorState.Streaming(1.0, lastFrameKb)
             }
-            val elapsed = nowMs() - windowStart
+            val elapsed = ackAt - windowStart
             if (elapsed >= 1000) {
                 val avgAckMs = if (acks > 0) ackMsTotal / acks else 0L
+                val kbRange = if (frameKbMin != Int.MAX_VALUE && frameKbMin != frameKbMax) {
+                    " (min=$frameKbMin max=$frameKbMax)"
+                } else {
+                    ""
+                }
                 val extra = if (deduplicateStaticFrames && (skippedStatic > 0 || pausedTicks > 0)) {
                     ", skippedStatic=$skippedStatic, paused=$pausedTicks"
                 } else {
                     ""
                 }
-                Logger.d("session: $acks fps, $lastFrameKb KB/frame, ack ${avgAckMs}ms avg/${ackMsMax}ms max$extra")
+                Logger.d("session: $acks fps, $lastFrameKb KB/frame$kbRange, ack ${avgAckMs}ms avg/${ackMsMax}ms max$extra")
                 _state.value = MirrorState.Streaming(acks * 1000.0 / elapsed, lastFrameKb)
                 acks = 0
                 skippedStatic = 0
                 pausedTicks = 0
                 ackMsTotal = 0L
                 ackMsMax = 0L
-                windowStart = nowMs()
+                frameKbMin = Int.MAX_VALUE
+                frameKbMax = 0
+                windowStart = ackAt
                 lastStaticLogAt = windowStart
             }
         }
@@ -381,38 +475,13 @@ class MirrorEngine(
             runCatching { channel.close() }
             roadNameCollector?.cancel()
             receiver.cancel()
+            controlWriter.cancel()
             incomingFrames.cancel()
-            outboundControl.cancel()
-            controlSignal.cancel()
+            outboundCommands.cancel()
         }
     }
 
-    private fun drainOutboundControl(outboundControl: ReceiveChannel<OutboundControlFrame>) {
-        while (running) {
-            val frame = outboundControl.tryReceive().getOrNull() ?: break
-            sendControlFrame(frame)
-        }
-    }
-
-    private suspend fun awaitAndDrainOutboundControl(
-        outboundControl: ReceiveChannel<OutboundControlFrame>,
-        controlSignal: ReceiveChannel<Unit>,
-        maxWaitMs: Long,
-    ) {
-        drainOutboundControl(outboundControl)
-        if (!running || maxWaitMs <= 0L) return
-        // Never call outboundControl.receiveCatching() inside withTimeoutOrNull: if the timeout
-        // expires at the exact millisecond a reply arrives, receiveCatching() can dequeue and drop
-        // the frame silently (a dropped svc=14(ZOOM) permanently locks the XMAX 300 CCU ▲/▼ gate).
-        // Await a conflated wakeup signal instead and drain outboundControl synchronously.
-        val signaled = withTimeoutOrNull(maxWaitMs) { controlSignal.receiveCatching() }
-        drainOutboundControl(outboundControl)
-        if (signaled != null && signaled.isClosed && running) {
-            sleepMs(minOf(maxWaitMs, SILENT_SCREEN_POLL_MS))
-        }
-    }
-
-    private fun sendControlFrame(frame: OutboundControlFrame) {
+    private suspend fun sendControlFrame(frame: OutboundControlFrame, writeMutex: Mutex) {
         val logView = NaviFrameView(
             serviceType = frame.serviceType,
             payload = frame.payload,
@@ -420,19 +489,23 @@ class MirrorEngine(
             payloadDataType = frame.payloadDataType,
         )
         Logger.d("dash-out: ${formatInboundFrame(logView)}")
-        channel.write(
-            NaviLiteCodec.build(FRAME_TYPE_PHONE, frame.serviceType, frame.payloadDataType, frame.payload),
-        )
+        val wire = NaviLiteCodec.build(FRAME_TYPE_PHONE, frame.serviceType, frame.payloadDataType, frame.payload)
+        writeMutex.withLock {
+            channel.write(wire)
+        }
     }
 
-    private fun sendImage(jpeg: ByteArray) {
+    private suspend fun sendImage(jpeg: ByteArray, writeMutex: Mutex) {
         val payload = ByteArray(3 + jpeg.size)
         payload[0] = imageType.toByte()
         payload[1] = (seq and 0xff).toByte()
         payload[2] = ((seq ushr 8) and 0xff).toByte()
         jpeg.copyInto(payload, 3)
         seq++
-        channel.write(NaviLiteCodec.build(FRAME_TYPE_PHONE, ServiceType.IMAGE, PDT_POINTER, payload))
+        val wire = NaviLiteCodec.build(FRAME_TYPE_PHONE, ServiceType.IMAGE, PDT_POINTER, payload)
+        writeMutex.withLock {
+            channel.write(wire)
+        }
     }
 
     private companion object {
@@ -443,6 +516,9 @@ class MirrorEngine(
         const val SILENT_SCREEN_POLL_MS = 15L
         const val STATIC_TELEMETRY_INTERVAL_MS = 5000L
         const val CONTROL_QUEUE_CAPACITY = 64
+        /** Bike-off BT page timeout is ~3-6 s; instant <800 ms rejects indicate SPP channel contention. */
+        const val FAST_REJECT_THRESHOLD_MS = 800L
+        const val FAST_REJECT_HINT_COUNT = 3
     }
 }
 

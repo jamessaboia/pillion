@@ -65,6 +65,9 @@ fun App(
     xmaxPreviewActionExecutor: XmaxActionExecutor? = null,
     renderXmaxPreview: ((XmaxDashState) -> XmaxPreviewFrame)? = null,
     castMode: StateFlow<CastMode> = MutableStateFlow(CastMode.NONE),
+    channelBusyHint: StateFlow<Boolean> = MutableStateFlow(false),
+    streetCrossInstalled: Boolean = false,
+    onOpenBusyChannelSettings: (() -> Unit)? = null,
     onShareLogs: (() -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") wifiLink: WifiLink? = null,
 ) {
@@ -83,8 +86,9 @@ fun App(
         val controller = remember(profile.id) { controllerFor(profile) }
         val state by controller.state.collectAsState()
         val activeMode by castMode.collectAsState()
+        val busyHint by channelBusyHint.collectAsState()
         val quality = 45
-        val maxFps = 10
+        val maxFps = 5
         var showSettings by rememberSaveable { mutableStateOf(false) }
         var showDashOnboarding by rememberSaveable { mutableStateOf(false) }
         var showXmaxPreview by rememberSaveable { mutableStateOf(false) }
@@ -198,6 +202,9 @@ fun App(
                     null
                 },
                 dashReady = dashEnabled,
+                channelBusyHint = busyHint,
+                streetCrossInstalled = streetCrossInstalled,
+                onOpenBusyChannelSettings = onOpenBusyChannelSettings,
             )
         }
     }

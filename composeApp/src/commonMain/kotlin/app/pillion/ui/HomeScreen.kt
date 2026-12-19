@@ -70,6 +70,9 @@ internal fun HomeScreen(
     onOpenAppInfoSettings: (() -> Unit)? = null,
     onOpenDashSetup: (() -> Unit)? = null,
     dashReady: Boolean = false,
+    channelBusyHint: Boolean = false,
+    streetCrossInstalled: Boolean = false,
+    onOpenBusyChannelSettings: (() -> Unit)? = null,
 ) {
     val strings = AppStrings.current()
     var showRestrictedAccessDialog by remember { mutableStateOf(false) }
@@ -118,7 +121,14 @@ internal fun HomeScreen(
                 }
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    StatusDisplay(state, liveDashState, strings)
+                    StatusDisplay(
+                        state = state,
+                        liveDashState = liveDashState,
+                        strings = strings,
+                        channelBusyHint = channelBusyHint,
+                        streetCrossInstalled = streetCrossInstalled,
+                        onOpenBusyChannelSettings = onOpenBusyChannelSettings,
+                    )
                 }
             }
         }
@@ -382,7 +392,14 @@ private fun Wordmark(strings: Strings) {
 }
 
 @Composable
-private fun StatusDisplay(state: MirrorState, liveDashState: XmaxDashState?, strings: Strings) {
+private fun StatusDisplay(
+    state: MirrorState,
+    liveDashState: XmaxDashState?,
+    strings: Strings,
+    channelBusyHint: Boolean,
+    streetCrossInstalled: Boolean,
+    onOpenBusyChannelSettings: (() -> Unit)?,
+) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -397,6 +414,51 @@ private fun StatusDisplay(state: MirrorState, liveDashState: XmaxDashState?, str
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(strings.homeConnecting, style = MaterialTheme.typography.titleMedium)
+                if (channelBusyHint) {
+                    Spacer(Modifier.height(18.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0x22F59E0B),
+                        border = BorderStroke(1.dp, Color(0x88F59E0B)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(15.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                strings.homeChannelBusyTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF59E0B),
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                strings.homeChannelBusyBody,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (onOpenBusyChannelSettings != null) {
+                                Spacer(Modifier.height(12.dp))
+                                FilledTonalButton(
+                                    onClick = onOpenBusyChannelSettings,
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Text(
+                                        if (streetCrossInstalled) {
+                                            strings.homeChannelBusyOpenStreetCross
+                                        } else {
+                                            strings.homeChannelBusyOpenAppSettings
+                                        },
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
             is MirrorState.Streaming -> {
                 val activeModeText = when (liveDashState?.deckMode) {

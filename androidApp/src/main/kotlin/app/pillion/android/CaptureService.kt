@@ -26,7 +26,11 @@ import app.pillion.core.ScreenSource
 import app.pillion.core.MirrorState
 import app.pillion.core.CastMode
 import app.pillion.core.i18n.AppStrings
+import app.pillion.core.xmax.PKG_GOOGLE_MAPS
+import app.pillion.core.xmax.PKG_WAZE
+import app.pillion.core.xmax.XmaxAppId
 import app.pillion.core.xmax.XmaxDashController
+import app.pillion.core.xmax.XmaxDeckMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +64,10 @@ class CaptureService : Service() {
     @Volatile private var dashPromotedAtMs = 0L
     @Volatile private var dashSawLockedKeyguard = false
     @Volatile private var xmaxPanelBlanked = false
+    @Volatile private var suppressAutoPromote = false
+    @Volatile private var lastDemotedAtMs = 0L
+    @Volatile private var lastAutoPromotedAtMs = 0L
+    @Volatile private var lastUserPresentAtMs = 0L
     @Volatile private var promotionGeneration = 0L
     private var dashTarget: String? = null
     private var ownsSession = false
@@ -84,6 +92,7 @@ class CaptureService : Service() {
             else -> CastMode.MIRROR
         }
         acquireWakeLock()
+        _channelBusyHint.value = false
         _state.value = MirrorState.Connecting
         val quality = intent?.getIntExtra(EXTRA_QUALITY, 40) ?: 40
         val fps = intent?.getIntExtra(EXTRA_MAX_FPS, 15) ?: 15
@@ -304,10 +313,26 @@ class CaptureService : Service() {
             mediaBridge = mediaBridge,
             onPromoteLiveMap = { component -> promoteXmaxLiveMap(component, hybridRef) },
         )
+        suppressAutoPromote = false
+        lastDemotedAtMs = 0L
+        lastAutoPromotedAtMs = 0L
+        lastUserPresentAtMs = if (!isKeyguardLockedNow()) System.currentTimeMillis() else 0L
         val controller = XmaxDashController(
             initialItems = items,
             isPreview = false,
             actionExecutor = actionExecutor,
+            onManualLiveMapExit = {
+                suppressAutoPromote = true
+                val h = hybridRef
+                val c = controllerRef
+                if (xmaxPanelBlanked && h != null && c != null) {
+                    // Rider exited Live Map to Menu via ▼▼ while phone panel was blanked:
+                    // immediately release SurfaceControl panel-off so unlocking the phone never fights DashServer.
+                    scope.launch(Dispatchers.IO) {
+                        demoteXmaxLiveMap("manual exit to launcher while blanked", c, h)
+                    }
+                }
+            },
         )
         controllerRef = controller
         _xmaxController.value = controller
@@ -323,6 +348,16 @@ class CaptureService : Service() {
         scope.launch {
             XmaxMediaNotificationListener.activeNavigation.collect { nav ->
                 controller.updateNavigation(nav)
+            }
+        }
+        scope.launch {
+            var lastNavPkg: String? = XmaxMediaNotificationListener.activeNavAppPackage.value
+            XmaxMediaNotificationListener.activeNavAppPackage.collect { pkg ->
+                if (pkg != null && pkg != lastNavPkg && !isKeyguardLockedNow()) {
+                    suppressAutoPromote = false
+                    lastUserPresentAtMs = System.currentTimeMillis()
+                }
+                lastNavPkg = pkg
             }
         }
 
@@ -391,6 +426,7 @@ class CaptureService : Service() {
             roadNameFlow = controller.roadBarText,
             deduplicateStaticFrames = true,
             staticFrameKeepaliveMs = XMAX_STATIC_KEEPALIVE_MS,
+            minInterFrameGapMs = XMAX_POST_ACK_GAP_MS,
         )
     }
 
@@ -424,23 +460,69 @@ class CaptureService : Service() {
                     if (stopping || _mode.value != CastMode.XMAX_DASH) return@launch
                     when (action) {
                         Intent.ACTION_SCREEN_OFF -> {
-                            val promotedComponent = hybrid.currentPromotedComponent() ?: return@launch
-                            if (!xmaxPanelBlanked) {
-                                // Phone just locked while Live Map was active (or right after tracing
-                                // a route on display 0): re-PROMOTE with blank panel so Google Maps /
-                                // Waze is moved back onto the virtual display AND display 0 turns off.
-                                dashPromotedAtMs = System.currentTimeMillis()
-                                xmaxPanelBlanked = true
-                                dashSawLockedKeyguard = isKeyguardLockedNow()
-                                val generation = ++promotionGeneration
-                                hybrid.promoteLiveMap(promotedComponent, keepPanel = false)
-                                Log.i(TAG, "xmax-dash: SCREEN_OFF -> re-promoted $promotedComponent for pocket Live Map")
-                                delay(250L)
-                                if (generation == promotionGeneration && isKeyguardLockedNow()) {
-                                    dashSawLockedKeyguard = true
+                            val now = System.currentTimeMillis()
+                            val promotedComponent = hybrid.currentPromotedComponent()
+                            if (promotedComponent != null) {
+                                if (!xmaxPanelBlanked) {
+                                    if (now - lastDemotedAtMs < AUTO_PROMOTE_COOLDOWN_MS) return@launch
+                                    // Phone just locked while Live Map was active (or right after tracing
+                                    // a route on display 0): re-PROMOTE with blank panel so Google Maps /
+                                    // Waze is moved back onto the virtual display AND display 0 turns off.
+                                    dashPromotedAtMs = now
+                                    xmaxPanelBlanked = true
+                                    dashSawLockedKeyguard = isKeyguardLockedNow()
+                                    val generation = ++promotionGeneration
+                                    hybrid.promoteLiveMap(promotedComponent, keepPanel = false)
+                                    Log.i(TAG, "xmax-dash: SCREEN_OFF -> re-promoted $promotedComponent for pocket Live Map")
+                                    delay(250L)
+                                    if (generation == promotionGeneration && isKeyguardLockedNow()) {
+                                        dashSawLockedKeyguard = true
+                                    }
+                                } else if (now - dashPromotedAtMs >= PROMOTE_GRACE_MS) {
+                                    demoteXmaxLiveMap("POWER during pocket Live Map", controller, hybrid)
                                 }
-                            } else if (System.currentTimeMillis() - dashPromotedAtMs >= PROMOTE_GRACE_MS) {
-                                demoteXmaxLiveMap("POWER during pocket Live Map", controller, hybrid)
+                            } else if (
+                                dashHelperActive &&
+                                !suppressAutoPromote &&
+                                lastUserPresentAtMs > lastAutoPromotedAtMs &&
+                                now - lastDemotedAtMs >= AUTO_PROMOTE_COOLDOWN_MS &&
+                                controller.state.value.deckMode == XmaxDeckMode.LAUNCHER
+                            ) {
+                                // CarPlay-style auto-promote (strictly 1-shot per real unlock):
+                                // rider traced a route in Google Maps or started Waze while unlocked
+                                // and locked the phone for pocket riding.
+                                val navPkg = XmaxMediaNotificationListener.activeNavAppPackage.value
+                                val appId = when (navPkg) {
+                                    PKG_GOOGLE_MAPS -> XmaxAppId.GOOGLE_MAPS
+                                    PKG_WAZE -> XmaxAppId.WAZE
+                                    else -> null
+                                }
+                                val component = if (navPkg != null) {
+                                    runCatching {
+                                        packageManager.getLaunchIntentForPackage(navPkg)?.component?.flattenToString()
+                                    }.getOrNull()
+                                } else {
+                                    null
+                                }
+                                if (appId != null && !component.isNullOrBlank() && controller.autoEnterLiveMap(appId)) {
+                                    lastAutoPromotedAtMs = now
+                                    dashPromotedAtMs = now
+                                    xmaxPanelBlanked = true
+                                    dashSawLockedKeyguard = isKeyguardLockedNow()
+                                    val generation = ++promotionGeneration
+                                    val ok = hybrid.promoteLiveMap(component, keepPanel = false)
+                                    if (ok) {
+                                        Log.i(TAG, "xmax-dash: SCREEN_OFF -> CarPlay auto-promoted $component")
+                                        delay(250L)
+                                        if (generation == promotionGeneration && isKeyguardLockedNow()) {
+                                            dashSawLockedKeyguard = true
+                                        }
+                                    } else {
+                                        xmaxPanelBlanked = false
+                                        dashPromotedAtMs = 0L
+                                        controller.onLiveMapClosed()
+                                    }
+                                }
                             }
                         }
                         Intent.ACTION_SCREEN_ON -> {
@@ -452,7 +534,7 @@ class CaptureService : Service() {
                                     val generation = promotionGeneration
                                     delay(PROMOTE_GRACE_MS - age + 150L)
                                     if (generation == promotionGeneration && xmaxPanelBlanked &&
-                                        dashSawLockedKeyguard && !isKeyguardLockedNow()
+                                        !isKeyguardLockedNow()
                                     ) {
                                         demoteXmaxLiveMap("unlock settled", controller, hybrid)
                                     }
@@ -460,9 +542,13 @@ class CaptureService : Service() {
                             }
                         }
                         Intent.ACTION_USER_PRESENT -> {
-                            if (hybrid.hasPromotedMap()) {
+                            if (hybrid.hasPromotedMap() || xmaxPanelBlanked) {
                                 demoteXmaxLiveMap("USER_PRESENT", controller, hybrid)
                             }
+                            // Only a confirmed real unlock re-arms 1-shot CarPlay auto-promote
+                            // (still guarded by AUTO_PROMOTE_COOLDOWN_MS after demote).
+                            lastUserPresentAtMs = System.currentTimeMillis()
+                            suppressAutoPromote = false
                         }
                     }
                 }
@@ -490,6 +576,8 @@ class CaptureService : Service() {
     ) {
         if (stopping) return
         Log.i(TAG, "xmax-dash: demoteLiveMap reason=$reason")
+        lastDemotedAtMs = System.currentTimeMillis()
+        suppressAutoPromote = true
         dashPromotedAtMs = 0L
         xmaxPanelBlanked = false
         dashSawLockedKeyguard = false
@@ -507,6 +595,7 @@ class CaptureService : Service() {
         roadNameFlow: StateFlow<String>? = null,
         deduplicateStaticFrames: Boolean = false,
         staticFrameKeepaliveMs: Long = 0L,
+        minInterFrameGapMs: Long = 0L,
     ) {
         val mirror = MirrorEngine(
             channel = RfcommByteChannel(),
@@ -518,8 +607,14 @@ class CaptureService : Service() {
             roadNameFlow = roadNameFlow,
             deduplicateStaticFrames = deduplicateStaticFrames,
             staticFrameKeepaliveMs = staticFrameKeepaliveMs,
+            minInterFrameGapMs = minInterFrameGapMs,
         )
         engine = mirror
+        scope.launch {
+            mirror.channelBusyHint.collect { busy ->
+                _channelBusyHint.value = busy
+            }
+        }
         scope.launch {
             mirror.state.collect { state ->
                 _state.value = state
@@ -598,6 +693,7 @@ class CaptureService : Service() {
                 }
             } finally {
                 _xmaxController.value = null
+                _channelBusyHint.value = false
                 _state.value = MirrorState.Idle
                 _mode.value = CastMode.NONE
             }
@@ -661,8 +757,16 @@ class CaptureService : Service() {
 
     companion object {
         private const val PROMOTE_GRACE_MS = 2500L
+        /** Prevents any delayed/synthetic SCREEN_OFF right after demote/unlock from re-blanking the panel. */
+        private const val AUTO_PROMOTE_COOLDOWN_MS = 5000L
         private const val XMAX_LIVE_MAP_QUALITY = 48
-        private const val XMAX_MAX_FPS = 10
+        /**
+         * Cap Live Map to ~5 fps with a guaranteed 65 ms post-ACK breathing gap so the Yamaha
+         * XMAX 300 CCU (`006-B3952-03`) never saturates its JPEG/VSYNC decode pipeline on
+         * 12–14 KB active-route frames (preserving full Scale22 quality 48 sharpness).
+         */
+        private const val XMAX_MAX_FPS = 5
+        private const val XMAX_POST_ACK_GAP_MS = 65L
         /**
          * Yamaha XMAX 300 CCU (`006-B3952-03`) shows a blue loading spinner after ~2–5 s of zero
          * image frames and drops Bluetooth ACL after ~30–35 s of image silence. A gentle 2 fps
@@ -697,6 +801,8 @@ class CaptureService : Service() {
 
         private val _state = MutableStateFlow<MirrorState>(MirrorState.Idle)
         val state: StateFlow<MirrorState> = _state.asStateFlow()
+        private val _channelBusyHint = MutableStateFlow(false)
+        val channelBusyHint: StateFlow<Boolean> = _channelBusyHint.asStateFlow()
         private val _mode = MutableStateFlow(CastMode.NONE)
         val mode: StateFlow<CastMode> = _mode.asStateFlow()
         private val _xmaxController = MutableStateFlow<XmaxDashController?>(null)

@@ -6,8 +6,10 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -130,6 +132,9 @@ class MainActivity : ComponentActivity() {
             xmaxPreviewBattery.value = it
         }
         val samplePreviewAlbumArt = XmaxDashRenderer.createSampleAlbumArtJpeg()
+        val streetCrossInstalled = runCatching {
+            packageManager.getLaunchIntentForPackage(PKG_GARMIN_STREETCROSS) != null
+        }.getOrDefault(false)
         setContent {
             App(
                 ::controllerFor, updateChecker, settingsStore, dashSetup,
@@ -164,6 +169,9 @@ class MainActivity : ComponentActivity() {
                     XmaxPreviewFrame(image = bitmap.asImageBitmap(), jpegBytes = jpeg.size)
                 },
                 castMode = CaptureService.mode,
+                channelBusyHint = CaptureService.channelBusyHint,
+                streetCrossInstalled = streetCrossInstalled,
+                onOpenBusyChannelSettings = { openBusyChannelAppSettings(streetCrossInstalled) },
                 onShareLogs = { DiagnosticLogs.share(this) },
                 wifiLink = wifiLink,
             )
@@ -338,5 +346,27 @@ class MainActivity : ComponentActivity() {
             startPairingAssistantOnNotifGrant = startAssistantOnGrant
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    private fun openBusyChannelAppSettings(streetCrossInstalled: Boolean) {
+        val intent = if (streetCrossInstalled) {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", PKG_GARMIN_STREETCROSS, null)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_SETTINGS)
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(intent) }
+            .onFailure {
+                runCatching {
+                    startActivity(
+                        Intent(Settings.ACTION_APPLICATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
+    }
+
+    private companion object {
+        const val PKG_GARMIN_STREETCROSS = "com.garmin.android.apps.streetcross"
     }
 }

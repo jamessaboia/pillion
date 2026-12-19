@@ -53,6 +53,7 @@ class XmaxDashController(
     private val feedbackDurationMs: Long = DEFAULT_FEEDBACK_DURATION_MS,
     private val spotifyBackDoubleTapWindowMs: Long = DEFAULT_SPOTIFY_BACK_DOUBLE_TAP_WINDOW_MS,
     private val scheduleDelayed: (delayMs: Long, block: () -> Unit) -> () -> Unit = ::defaultScheduleDelayed,
+    private val onManualLiveMapExit: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(
         XmaxDashState(
@@ -224,6 +225,44 @@ class XmaxDashController(
                 )
             }
         }
+    }
+
+    /**
+     * CarPlay-style auto-entry into `LIVE_MAP` when the rider locks the phone with an active
+     * Google Maps or Waze session while the TFT is sitting on `LAUNCHER`.
+     *
+     * Respects `SPOTIFY_DECK` and existing `LIVE_MAP` states, and never executes if Live Map is
+     * unavailable or the app is not installed.
+     */
+    fun autoEnterLiveMap(appId: XmaxAppId): Boolean {
+        if (appId != XmaxAppId.GOOGLE_MAPS && appId != XmaxAppId.WAZE) return false
+        val snapshot = _state.value
+        if (snapshot.deckMode != XmaxDeckMode.LAUNCHER || !snapshot.liveMapReady) return false
+        val index = snapshot.items.indexOfFirst { it.id == appId && it.installed }
+        if (index < 0) return false
+        val item = snapshot.items[index]
+        val strings = stringsProvider()
+        val now = nowMs()
+        Logger.d("xmax-dash: auto-enter LIVE_MAP app=${appId.name} via=POCKET_LOCK")
+        _state.update { current ->
+            if (current.deckMode != XmaxDeckMode.LAUNCHER || !current.liveMapReady) {
+                current
+            } else {
+                current.copy(
+                    selectedIndex = index,
+                    deckMode = XmaxDeckMode.LIVE_MAP,
+                    activeLiveMapApp = appId,
+                    activeFeedback = XmaxActionFeedback(
+                        title = item.label.uppercase(),
+                        subtitle = strings.tftLiveMapOpeningSubtitle,
+                        kind = XmaxFeedbackKind.CONFIRMED,
+                        expiresAtMs = now + feedbackDurationMs,
+                    ),
+                    version = current.version + 1,
+                )
+            }
+        }
+        return _state.value.deckMode == XmaxDeckMode.LIVE_MAP && _state.value.activeLiveMapApp == appId
     }
 
     /** Called when the phone unlocks and reclaims the map app back onto display 0. */
@@ -603,6 +642,7 @@ class XmaxDashController(
                 version = current.version + 1,
             )
         }
+        runCatching { onManualLiveMapExit() }
     }
 
     private fun exitSpotifyDeckToLauncher(source: String) {
