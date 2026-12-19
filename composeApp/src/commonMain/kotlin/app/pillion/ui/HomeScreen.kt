@@ -70,6 +70,7 @@ internal fun HomeScreen(
     onOpenAppInfoSettings: (() -> Unit)? = null,
     onOpenDashSetup: (() -> Unit)? = null,
     dashReady: Boolean = false,
+    dashRuntimeReady: Boolean = true,
     channelBusyHint: Boolean = false,
     streetCrossInstalled: Boolean = false,
     onOpenBusyChannelSettings: (() -> Unit)? = null,
@@ -109,6 +110,7 @@ internal fun HomeScreen(
                         strings = strings,
                         mediaAccessGranted = xmaxMediaAccessGranted,
                         liveMapReady = dashReady,
+                        liveMapRuntimeReady = dashRuntimeReady,
                         onSetupMediaAccess = if (onOpenMediaAccessSettings != null) {
                             { showRestrictedAccessDialog = true }
                         } else {
@@ -259,10 +261,13 @@ private fun XmaxReadinessCard(
     strings: Strings,
     mediaAccessGranted: Boolean,
     liveMapReady: Boolean,
+    liveMapRuntimeReady: Boolean,
     onSetupMediaAccess: (() -> Unit)?,
     onSetupLiveMap: (() -> Unit)?,
 ) {
-    val needsAttention = !mediaAccessGranted || !liveMapReady
+    val liveMapOperational = liveMapReady && liveMapRuntimeReady
+    val liveMapNeedsRebootRepair = liveMapReady && !liveMapRuntimeReady
+    val needsAttention = !mediaAccessGranted || !liveMapOperational
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -294,10 +299,14 @@ private fun XmaxReadinessCard(
                 Spacer(Modifier.height(10.dp))
                 ReadinessRow(
                     title = strings.xmaxLiveMapTitle,
-                    subtitle = if (liveMapReady) strings.xmaxLiveMapReadySub else strings.xmaxLiveMapMissingSub,
-                    ready = liveMapReady,
+                    subtitle = when {
+                        liveMapOperational -> strings.xmaxLiveMapReadySub
+                        liveMapNeedsRebootRepair -> strings.xmaxLiveMapRebootSub
+                        else -> strings.xmaxLiveMapMissingSub
+                    },
+                    ready = liveMapOperational,
                     okLabel = strings.xmaxBadgeOk,
-                    actionLabel = strings.xmaxActionSetup,
+                    actionLabel = if (liveMapNeedsRebootRepair) strings.xmaxActionRepair else strings.xmaxActionSetup,
                     onAction = onSetupLiveMap,
                 )
             }

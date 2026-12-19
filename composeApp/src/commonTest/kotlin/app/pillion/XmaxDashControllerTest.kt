@@ -54,11 +54,14 @@ class XmaxDashControllerTest {
         )
 
     private class FakeScheduler {
-        private data class Entry(val block: () -> Unit, var cancelled: Boolean = false)
+        private data class Entry(val delayMs: Long, val block: () -> Unit, var cancelled: Boolean = false)
         private val pending = mutableListOf<Entry>()
+        var lastScheduledDelayMs: Long? = null
+            private set
 
         fun schedule(delayMs: Long, block: () -> Unit): () -> Unit {
-            val entry = Entry(block)
+            lastScheduledDelayMs = delayMs
+            val entry = Entry(delayMs, block)
             pending += entry
             return { entry.cancelled = true }
         }
@@ -375,7 +378,7 @@ class XmaxDashControllerTest {
         assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
 
         controller.updateNowPlaying(XmaxNowPlaying(title = "Starboy", artist = "The Weeknd", isPlaying = false))
-        assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
+        assertEquals("|| Paused · Starboy", controller.roadBarText.value)
 
         controller.updateNowPlaying(XmaxNowPlaying(title = "Starboy", artist = "The Weeknd", isPlaying = true))
         assertEquals("Starboy - The Weeknd", controller.roadBarText.value)
@@ -585,26 +588,30 @@ class XmaxDashControllerTest {
         assertEquals(StringsPtBr.roadBarNextTrack, controller.roadBarText.value)
         assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
 
-        // New track metadata supersedes the transient flash immediately
+        // New track metadata supersedes ">> Próxima faixa" with a 3 s new-track reveal
         controller.updateNowPlaying(XmaxNowPlaying(title = "Starboy", artist = "The Weeknd", isPlaying = true))
+        assertEquals("> Starboy - The Weeknd", controller.roadBarText.value)
+        assertEquals(XmaxDashController.ROAD_BAR_TRACK_CHANGE_FLASH_DURATION_MS, scheduler.lastScheduledDelayMs)
+        scheduler.runAll()
         assertEquals("Starboy - The Weeknd", controller.roadBarText.value)
 
-        // Single ▼ (after debounce) pauses Spotify and flashes "|| Pausado" on svc=3
+        // Single ▼ (after debounce) pauses Spotify and flashes "|| Pausado · Baixo=Play" (2 s) on svc=3
         clock += 600L
         controller.onDownPressed()
         assertEquals(listOf(XmaxSpotifyAction.NEXT), spotifyCalls) // still waiting debounce
         scheduler.runAll()
         assertEquals(listOf(XmaxSpotifyAction.NEXT, XmaxSpotifyAction.TOGGLE_PLAY_PAUSE), spotifyCalls)
-        assertEquals(StringsPtBr.roadBarPaused, controller.roadBarText.value)
+        assertEquals("|| Pausado · Baixo=Play", controller.roadBarText.value)
+        assertEquals(XmaxDashController.ROAD_BAR_PAUSE_FLASH_DURATION_MS, scheduler.lastScheduledDelayMs)
         assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
 
-        // Flash expires back to normal roadBarText
+        // Spotify confirms paused state; once flash expires (no Maps TBT), bar keeps "|| Pausado · Starboy"
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Starboy", artist = "The Weeknd", isPlaying = false))
+        assertEquals("|| Pausado · Baixo=Play", controller.roadBarText.value)
         scheduler.runAll()
-        assertEquals("Starboy - The Weeknd", controller.roadBarText.value)
+        assertEquals("|| Pausado · Starboy", controller.roadBarText.value)
 
         // When Spotify is PAUSED (nowPlaying != null, isPlaying == false), single ▼ resumes Play!
-        controller.updateNowPlaying(XmaxNowPlaying(title = "Starboy", artist = "The Weeknd", isPlaying = false))
-        assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
         clock += 600L
         controller.onDownPressed()
         scheduler.runAll()
@@ -612,7 +619,108 @@ class XmaxDashControllerTest {
             listOf(XmaxSpotifyAction.NEXT, XmaxSpotifyAction.TOGGLE_PLAY_PAUSE, XmaxSpotifyAction.TOGGLE_PLAY_PAUSE),
             spotifyCalls,
         )
-        assertEquals(StringsPtBr.roadBarPlaying, controller.roadBarText.value)
+        assertEquals("> Starboy - The Weeknd", controller.roadBarText.value)
+    }
+
+    @Test
+    fun trackChangeRevealsNewSongForThreeSecondsOverActiveGoogleMapsTbtAndRestoresRoad() {
+        var clock = 1_000L
+        val scheduler = FakeScheduler()
+        val executor = object : XmaxActionExecutor {
+            override fun execute(item: XmaxMenuItem, state: XmaxDashState): XmaxActionOutcome =
+                XmaxActionOutcome.Success(item.label.uppercase(), "Abrindo")
+
+            override fun executeSpotifyAction(action: XmaxSpotifyAction, state: XmaxDashState): XmaxActionOutcome =
+                XmaxActionOutcome.Success("OK", "")
+        }
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_SPOTIFY), StringsPtBr),
+            initialLiveMapReady = true,
+            actionExecutor = executor,
+            stringsProvider = { StringsPtBr },
+            nowMs = { clock },
+            scheduleDelayed = scheduler::schedule,
+        )
+
+        controller.onUpPressed()
+        controller.updateNavigation(
+            XmaxNavGuidance(
+                distance = "400 m",
+                instruction = "Vire à direita",
+                roadName = "Av. Brasil",
+                maneuver = XmaxManeuverIcon.TURN_RIGHT,
+            ),
+        )
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Track One", artist = "Artist A", isPlaying = true))
+        // Initial track attachment does not override active Maps TBT
+        assertEquals("400 m · Av. Brasil", controller.roadBarText.value)
+
+        // 1) Manual skip via ▲ shows ">> Próxima faixa", then 3 s new track name, then restores Maps road
+        clock += 500L
+        controller.onUpPressed()
+        assertEquals(StringsPtBr.roadBarNextTrack, controller.roadBarText.value)
+
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Track Two", artist = "Artist B", isPlaying = true))
+        assertEquals("> Track Two - Artist B", controller.roadBarText.value)
+        assertEquals(XmaxDashController.ROAD_BAR_TRACK_CHANGE_FLASH_DURATION_MS, scheduler.lastScheduledDelayMs)
+
+        scheduler.runAll()
+        assertEquals("400 m · Av. Brasil", controller.roadBarText.value)
+
+        // 2) Automatic playlist track change also reveals new song for 3 s, then restores Maps road
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Track Three", artist = "", isPlaying = true))
+        assertEquals("> Track Three", controller.roadBarText.value)
+        assertEquals(XmaxDashController.ROAD_BAR_TRACK_CHANGE_FLASH_DURATION_MS, scheduler.lastScheduledDelayMs)
+
+        scheduler.runAll()
+        assertEquals("400 m · Av. Brasil", controller.roadBarText.value)
+    }
+
+    @Test
+    fun lowPhoneBatteryFiresOneShotAlertPerThresholdInLiveMapWithChargingAndHysteresisReset() {
+        val scheduler = FakeScheduler()
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE), StringsPtBr),
+            initialLiveMapReady = true,
+            stringsProvider = { StringsPtBr },
+            scheduleDelayed = scheduler::schedule,
+        )
+
+        // In LAUNCHER (battery already visible in top strip), no svc=3 flash fires
+        controller.updateBattery(XmaxPhoneBattery(percent = 18, isCharging = false))
+        assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
+
+        // Enter LIVE_MAP (Waze)
+        controller.onDownPressed()
+        controller.onUpPressed()
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+
+        // Crossing <= 20% while discharging triggers a single 4 s svc=3 alert
+        controller.updateBattery(XmaxPhoneBattery(percent = 20, isCharging = false))
+        assertEquals("! Bateria celular 20%", controller.roadBarText.value)
+        assertEquals(XmaxDashController.ROAD_BAR_BATTERY_FLASH_DURATION_MS, scheduler.lastScheduledDelayMs)
+        scheduler.runAll()
+        assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
+
+        // Subsequent 19% / 15% updates do NOT spam again
+        controller.updateBattery(XmaxPhoneBattery(percent = 19, isCharging = false))
+        controller.updateBattery(XmaxPhoneBattery(percent = 15, isCharging = false))
+        assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
+
+        // Crossing <= 10% triggers the 10% alert once
+        controller.updateBattery(XmaxPhoneBattery(percent = 10, isCharging = false))
+        assertEquals("! Bateria celular 10%", controller.roadBarText.value)
+        scheduler.runAll()
+        assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
+
+        controller.updateBattery(XmaxPhoneBattery(percent = 9, isCharging = false))
+        assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
+
+        // Plugging in resets latches; unplugging again at 20% re-arms cleanly
+        controller.updateBattery(XmaxPhoneBattery(percent = 20, isCharging = true))
+        assertEquals(DEFAULT_XMAX_ROAD_BAR_TEXT, controller.roadBarText.value)
+        controller.updateBattery(XmaxPhoneBattery(percent = 20, isCharging = false))
+        assertEquals("! Bateria celular 20%", controller.roadBarText.value)
     }
 
     @Test

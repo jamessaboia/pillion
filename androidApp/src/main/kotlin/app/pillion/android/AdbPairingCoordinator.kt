@@ -166,9 +166,10 @@ object AdbPairingCoordinator {
                 val connected = PillionAdb.getInstance(context).autoConnectDevice(context, timeoutMs = 15_000)
                 if (connected) {
                     // Persist immediately before UI returns so process death on One UI / Android 16
-                    // never loses a completed pairing.
+                    // never loses a completed pairing, and clear the in-progress onboarding resume flag.
                     val settings = AndroidSettingsStore(context)
                     settings.setDashEnabled(true)
+                    settings.setPendingPairingUntilMs(0L)
                     runCatching {
                         DashHelper.ensureRunning(context, DashHelper.DEFAULT_QUALITY, settings.dashResolution())
                     }.onFailure { err ->
@@ -232,7 +233,7 @@ object AdbPairingCoordinator {
                 Log.d(TAG, "adb pairing: discovery started for $serviceType")
                 _state.value = _state.value.copy(
                     stage = DashStage.Idle,
-                    message = "Waiting for the Wireless debugging pairing dialog...",
+                    message = AppStrings.current().adbNotifWaitingDialog,
                 )
             }
 
@@ -253,7 +254,10 @@ object AdbPairingCoordinator {
                         Log.d(TAG, "adb pairing: resolved ${serviceInfo.serviceName} to $host:${serviceInfo.port}")
                         val strings = AppStrings.current()
                         val msg = "${strings.adbNotifPortFoundPrefix}${endpoint.port}${strings.adbNotifPortFoundSuffix}"
-                        _state.value = _state.value.copy(
+                        val current = _state.value
+                        val nextStage = if (current.stage == DashStage.Error) DashStage.Idle else current.stage
+                        _state.value = current.copy(
+                            stage = nextStage,
                             endpoint = endpoint,
                             message = msg,
                         )
@@ -264,6 +268,20 @@ object AdbPairingCoordinator {
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
                 Log.d(TAG, "adb pairing: service lost ${serviceInfo.serviceName}")
+                val current = _state.value
+                if (current.stage == DashStage.Pairing ||
+                    current.stage == DashStage.Connecting ||
+                    current.stage == DashStage.Connected
+                ) {
+                    return
+                }
+                val strings = AppStrings.current()
+                _state.value = current.copy(
+                    stage = DashStage.Idle,
+                    endpoint = null,
+                    message = strings.adbNotifDialogClosedHint,
+                )
+                postPairingNotification(context, strings.adbNotifPromptInitial)
             }
 
             override fun onDiscoveryStopped(serviceType: String) {

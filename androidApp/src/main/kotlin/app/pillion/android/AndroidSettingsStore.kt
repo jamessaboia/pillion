@@ -26,6 +26,13 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         prefs.edit().putBoolean(KEY_DASH_ENABLED, enabled).apply()
     }
 
+    override fun pendingPairingUntilMs(): Long = prefs.getLong(KEY_PENDING_PAIRING_UNTIL_MS, 0L)
+
+    override fun setPendingPairingUntilMs(untilMs: Long) {
+        // Use commit() so process death immediately after switching to Developer Options never drops it.
+        prefs.edit().putLong(KEY_PENDING_PAIRING_UNTIL_MS, untilMs).commit()
+    }
+
     override fun dashResolution(): DashResolution =
         DashResolution.fromName(prefs.getString(KEY_DASH_RESOLUTION, null))
 
@@ -66,6 +73,7 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
     private companion object {
         const val KEY_THEME = "theme_mode"
         const val KEY_DASH_ENABLED = "dash_enabled"
+        const val KEY_PENDING_PAIRING_UNTIL_MS = "pending_pairing_until_ms"
         const val KEY_DASH_RESOLUTION = "dash_resolution"
         const val KEY_BIKE = "selected_bike_id"
         const val KEY_DASH_APP = "dash_app_package"

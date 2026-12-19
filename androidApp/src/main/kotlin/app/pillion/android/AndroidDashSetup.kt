@@ -39,7 +39,11 @@ class AndroidDashSetup(
                 _state.value = DashState(DashStage.Connected, AppStrings.current().adbSetupReadyOffline)
             }
             AdbPairingCoordinator.state.collect { state ->
-                _state.value = DashState(state.stage, state.message)
+                _state.value = DashState(
+                    stage = state.stage,
+                    message = state.message,
+                    portReady = state.endpoint != null,
+                )
                 if (state.stage == DashStage.Connected && !helperPrepared) {
                     helperPrepared = true
                     prepareHelper()

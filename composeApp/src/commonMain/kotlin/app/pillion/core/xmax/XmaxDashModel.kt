@@ -215,9 +215,14 @@ fun defaultSpotifyActionOutcome(
  * replacing the stock `"Estrada"` placeholder by priority:
  * 1. Active Google Maps Turn-by-Turn (`"<distance> · <road/instruction>"`)
  * 2. Spotify currently playing (`"<title> - <artist>"`)
- * 3. Idle fallback (`"XMAX Dash"`)
+ * 3. Spotify paused with a loaded track (`"|| Pausado · <title>"` / `"|| Paused · <title>"`)
+ *    — keeps the bar useful in Waze (which provides no TBT text) and route-free screens
+ * 4. Idle fallback (`"XMAX Ride"`)
  */
-fun formatXmaxRoadBarText(state: XmaxDashState): String {
+fun formatXmaxRoadBarText(
+    state: XmaxDashState,
+    strings: Strings = AppStrings.current(),
+): String {
     val nav = state.navGuidance
     if (nav != null) {
         val primary = nav.roadName.trim().ifBlank { nav.instruction.trim() }
@@ -232,13 +237,23 @@ fun formatXmaxRoadBarText(state: XmaxDashState): String {
     }
 
     val np = state.nowPlaying
-    if (np != null && np.isPlaying && np.title.isNotBlank()) {
+    if (np != null && np.title.isNotBlank()) {
         val title = np.title.trim()
-        val artist = np.artist.trim()
-        return if (artist.isNotBlank()) "$title - $artist" else title
+        if (np.isPlaying) {
+            val artist = np.artist.trim()
+            return if (artist.isNotBlank()) "$title - $artist" else title
+        }
+        return "${strings.roadBarPausedPrefix}$title"
     }
 
     return DEFAULT_XMAX_ROAD_BAR_TEXT
+}
+
+/** Formats a transient Yamaha CCU ASCII-safe track title reveal (`"> <Title> - <Artist>"`). */
+fun formatXmaxTrackFlashText(nowPlaying: XmaxNowPlaying): String {
+    val title = nowPlaying.title.trim()
+    val artist = nowPlaying.artist.trim()
+    return if (artist.isNotBlank()) "> $title - $artist" else "> $title"
 }
 
 /**

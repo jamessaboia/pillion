@@ -12,6 +12,14 @@ interface SettingsStore {
     fun dashEnabled(): Boolean
     fun setDashEnabled(enabled: Boolean)
 
+    /**
+     * Wall-clock epoch deadline (`System.currentTimeMillis`) until which an in-progress Wireless
+     * Debugging pairing flow should resume directly on the code-entry step if One UI / Android
+     * kills and recreates the app process while the user is in Developer options. `0L` = inactive.
+     */
+    fun pendingPairingUntilMs(): Long = 0L
+    fun setPendingPairingUntilMs(untilMs: Long) {}
+
     /** Virtual display resolution for the dedicated dash helper. */
     fun dashResolution(): DashResolution
     fun setDashResolution(resolution: DashResolution)

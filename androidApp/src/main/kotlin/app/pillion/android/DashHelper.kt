@@ -169,6 +169,25 @@ object DashHelper {
     fun isRunning(context: Context): Boolean =
         runCatching { connectAuthenticated(context, CONNECT_TIMEOUT_MS).close() }.isSuccess
 
+    /**
+     * True when local `adbd` tcpip loopback (`127.0.0.1:5555`) is listening. Loopback ADB survives
+     * Wi-Fi loss and app restarts, and drops when the phone reboots or Wireless Debugging resets.
+     */
+    fun isLoopbackAdbListening(): Boolean =
+        runCatching {
+            Socket().use {
+                it.connect(InetSocketAddress(PillionAdb.LOOPBACK_HOST, PillionAdb.TCPIP_PORT), CONNECT_TIMEOUT_MS)
+            }
+        }.isSuccess
+
+    /**
+     * Fast (`<= 250 ms`) offline-capable Live Map readiness probe: returns `true` when either our
+     * authenticated `DashServer` is already running or loopback `adbd` (`127.0.0.1:5555`) is alive
+     * so `CaptureService` can spawn `DashServer` without Wi-Fi. Returns `false` after a phone reboot.
+     */
+    fun isOfflineCapableReady(context: Context): Boolean =
+        isRunning(context.applicationContext) || isLoopbackAdbListening()
+
     /** True when anything at all holds the port (used to wait for a killed helper to release it). */
     private fun isListening(): Boolean =
         runCatching {

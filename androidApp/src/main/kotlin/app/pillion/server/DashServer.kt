@@ -9,6 +9,7 @@ import android.content.ContextWrapper
 import android.graphics.Canvas
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -147,6 +148,11 @@ object DashServer {
     private const val KEEP_ALIVE_MS = 3000L // poke the dash display group well under its ~10s idle timeout
     private const val DETACH_GRACE_MS = 5000L // allow cold-start apps (Waze GL) to register their task before detach checks
     private const val APP_SWITCH_SETTLE_MS = 150L
+    private const val PIP_EXIT_TIMEOUT_MS = 500L
+    private const val PIP_EXIT_POLL_MS = 50L
+    private const val WINDOWING_MODE_FULLSCREEN = 1
+    private const val WINDOWING_MODE_PINNED = 2
+    private const val WINDOWING_MODE_FREEFORM = 5
     /** Matches XmaxHybridScreenSource empty-black threshold; transient 1-2 frame GL swaps stay below this. */
     private const val TRANSIENT_EMPTY_FRAME_MAX_BYTES = 1800
     private const val MAX_TRANSIENT_EMPTY_FRAMES = 2
@@ -535,18 +541,35 @@ object DashServer {
      * 0, so the dash display stays empty (black) while the app flashes on the phone on unlock — exactly
      * the reported bug. Moving the root task (the `am display move-stack` primitive) relocates it
      * regardless of launch mode. Fall back to a fresh launch only when the app isn't running yet.
+     *
+     * Android 14–16 / One UI PiP guard: when Google Maps has an active route and the user unlocks
+     * the phone, Android minimizes Maps into a pinned Picture-in-Picture (`WINDOWING_MODE_PINNED = 2`)
+     * task with miniature bottom-right bounds. Moving a pinned task directly onto the VirtualDisplay
+     * transfers its PiP crop/bounds into the VD. Always exit PiP first (expanding to fullscreen while
+     * preserving the active route), re-query the fullscreen task ID, move it to the VD, and enforce
+     * fullscreen windowing mode + bounds.
      */
     private fun relocateApp(component: String, target: Int) {
         val pkg = component.substringBefore('/')
-        val before = runCatching { taskAndDisplayForPackage(pkg) }
+        var current = runCatching { taskInfoForPackage(pkg) }
             .onFailure { Log.w(TAG, "relocate: task lookup failed for $pkg: ${reason(it)}") }
             .getOrNull()
-        if (before != null) {
-            val (taskId, fromDisplay) = before
+        if (current != null) {
+            Log.i(
+                TAG,
+                "relocate: before task=${current.taskId} ($pkg) display=${current.displayId} " +
+                    "wm=${current.windowingMode} bounds=${current.bounds} -> target=$target",
+            )
+            if (target > Display.DEFAULT_DISPLAY &&
+                (current.windowingMode == WINDOWING_MODE_PINNED || current.windowingMode == WINDOWING_MODE_FREEFORM)
+            ) {
+                current = exitPipBeforeMove(component, pkg, current) ?: current
+            }
+            val taskId = current.taskId
+            val fromDisplay = current.displayId
             if (fromDisplay == target) {
                 if (target > Display.DEFAULT_DISPLAY) {
-                    val wmRc = runCatching { exec("am", "task", "set-windowing-mode", taskId.toString(), "1") }.getOrDefault(-1)
-                    Log.i(TAG, "relocate: task $taskId ($pkg) already on display $target (fullscreen rc=$wmRc)")
+                    enforceFullscreenOnVirtualDisplay(taskId, component, target, current)
                 } else {
                     Log.i(TAG, "relocate: task $taskId ($pkg) already on display $target")
                 }
@@ -554,33 +577,173 @@ object DashServer {
             }
             val rc = exec("am", "display", "move-stack", taskId.toString(), target.toString())
             if (target > Display.DEFAULT_DISPLAY) {
-                // Force fullscreen windowing mode (exits PiP/freeform quadrant on Android 14-16 / One UI)
-                // and reorder activity to front so Maps/Waze re-layouts cleanly at the VD resolution.
-                val wmRc = runCatching { exec("am", "task", "set-windowing-mode", taskId.toString(), "1") }.getOrDefault(-1)
-                val frontRc = runCatching {
-                    exec(
-                        "am", "start", "--display", target.toString(),
-                        "-f", "0x10020000", // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_REORDER_TO_FRONT
-                        "-n", component,
-                    )
-                }.getOrDefault(-1)
-                Log.i(TAG, "relocate: post-move fullscreen rc=$wmRc front rc=$frontRc for $pkg on display $target")
+                val movedInfo = runCatching { taskInfoForPackage(pkg) }.getOrNull()
+                enforceFullscreenOnVirtualDisplay(movedInfo?.taskId ?: taskId, component, target, movedInfo)
             }
             // Re-query where the task actually ended up: move-stack returns rc=0 even when a
             // singleInstance task refuses to move, so the landed display is the source of truth.
-            val landed = runCatching { taskAndDisplayForPackage(pkg)?.second }.getOrNull()
-            Log.i(TAG, "relocate: task $taskId ($pkg) display $fromDisplay -> $target (rc=$rc, landed=$landed)")
+            val landed = runCatching { taskInfoForPackage(pkg) }.getOrNull()
+            Log.i(
+                TAG,
+                "relocate: after task=$taskId ($pkg) display $fromDisplay -> $target (rc=$rc, " +
+                    "landedDisplay=${landed?.displayId}, wm=${landed?.windowingMode}, bounds=${landed?.bounds})",
+            )
         } else {
             exec(
                 "am", "start", "--display", target.toString(),
+                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
                 "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", component,
             )
             Log.i(TAG, "relocate: launched $component on display $target (was not running)")
         }
     }
 
+    private data class TaskWindowInfo(
+        val taskId: Int,
+        val displayId: Int,
+        val windowingMode: Int,
+        val bounds: Rect?,
+    )
+
+    /**
+     * Expands a pinned (PiP) or freeform task back to fullscreen on its current display before
+     * moving it to the VirtualDisplay so Android 16's Shell PiP TaskOrganizer releases the pinned
+     * bounds cleanly without interrupting an active Google Maps navigation session.
+     */
+    private fun exitPipBeforeMove(
+        component: String,
+        pkg: String,
+        pipTask: TaskWindowInfo,
+    ): TaskWindowInfo? {
+        Log.i(
+            TAG,
+            "relocate: exiting non-fullscreen wm=${pipTask.windowingMode} bounds=${pipTask.bounds} " +
+                "for $pkg (task ${pipTask.taskId} on display ${pipTask.displayId}) before move",
+        )
+        // 1) Mirror launcher-tap intent (MAIN + RESET_TASK_IF_NEEDED + fullscreen windowingMode):
+        //    this is the canonical path Google Maps / Android 14-16 Shell PiP handles to expand
+        //    active navigation out of PiP without losing the route.
+        val expandRc = runCatching {
+            exec(
+                "am", "start",
+                "--display", pipTask.displayId.toString(),
+                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
+                "-a", "android.intent.action.MAIN",
+                "-c", "android.intent.category.LAUNCHER",
+                "-f", "0x10200000", // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                "-n", component,
+            )
+        }.getOrDefault(-1)
+
+        var updated = awaitPipExit(pkg, PIP_EXIT_TIMEOUT_MS / 2)
+        if (updated != null && (updated.windowingMode == WINDOWING_MODE_PINNED || updated.windowingMode == WINDOWING_MODE_FREEFORM)) {
+            // 2) Fallback: explicitly request fullscreen windowing mode + clear override bounds + reorder to front.
+            runCatching { exec("am", "task", "set-windowing-mode", updated.taskId.toString(), WINDOWING_MODE_FULLSCREEN.toString()) }
+            clearTaskOverrideBounds(updated.taskId)
+            runCatching {
+                exec(
+                    "am", "start",
+                    "--display", updated.displayId.toString(),
+                    "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
+                    "-f", "0x10020000", // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_REORDER_TO_FRONT
+                    "-n", component,
+                )
+            }
+            updated = awaitPipExit(pkg, PIP_EXIT_TIMEOUT_MS / 2)
+        }
+        Log.i(
+            TAG,
+            "relocate: pre-move PiP exit result (expandRc=$expandRc) -> " +
+                "task=${updated?.taskId} display=${updated?.displayId} wm=${updated?.windowingMode} bounds=${updated?.bounds}",
+        )
+        return updated
+    }
+
+    private fun awaitPipExit(pkg: String, timeoutMs: Long): TaskWindowInfo? {
+        val deadline = android.os.SystemClock.uptimeMillis() + timeoutMs
+        var latest: TaskWindowInfo? = null
+        while (true) {
+            latest = runCatching { taskInfoForPackage(pkg) }.getOrNull()
+            if (latest == null ||
+                (latest.windowingMode != WINDOWING_MODE_PINNED && latest.windowingMode != WINDOWING_MODE_FREEFORM)
+            ) {
+                return latest
+            }
+            if (android.os.SystemClock.uptimeMillis() >= deadline) return latest
+            runCatching { Thread.sleep(PIP_EXIT_POLL_MS) }
+        }
+    }
+
+    /**
+     * Forces fullscreen windowing mode and VirtualDisplay bounds after moving (or when re-promoting
+     * an already-present task) so no residual PiP/freeform override bounds crop the rendered map.
+     */
+    private fun enforceFullscreenOnVirtualDisplay(
+        taskId: Int,
+        component: String,
+        target: Int,
+        info: TaskWindowInfo?,
+    ) {
+        val wmRc = runCatching {
+            exec("am", "task", "set-windowing-mode", taskId.toString(), WINDOWING_MODE_FULLSCREEN.toString())
+        }.getOrDefault(-1)
+
+        val needsBoundsReset = info == null ||
+            info.windowingMode != WINDOWING_MODE_FULLSCREEN ||
+            info.bounds == null ||
+            info.bounds.left != 0 ||
+            info.bounds.top != 0 ||
+            info.bounds.width() != virtualWidth ||
+            info.bounds.height() != virtualHeight
+        var clearRc = false
+        var resizeRc = -1
+        if (needsBoundsReset) {
+            clearRc = clearTaskOverrideBounds(taskId)
+            resizeRc = runCatching {
+                exec(
+                    "am", "task", "resize", taskId.toString(),
+                    "0", "0", virtualWidth.toString(), virtualHeight.toString(),
+                )
+            }.getOrDefault(-1)
+        }
+
+        val frontRc = runCatching {
+            exec(
+                "am", "start",
+                "--display", target.toString(),
+                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
+                "-f", "0x10020000", // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_REORDER_TO_FRONT
+                "-n", component,
+            )
+        }.getOrDefault(-1)
+        Log.i(
+            TAG,
+            "relocate: enforceFullscreen task=$taskId display=$target wmRc=$wmRc " +
+                "needsBoundsReset=$needsBoundsReset clearBounds=$clearRc resizeRc=$resizeRc frontRc=$frontRc",
+        )
+    }
+
+    /** Clears residual PiP/freeform override bounds via IActivityTaskManager.resizeTask(taskId, null, 0). */
+    private fun clearTaskOverrideBounds(taskId: Int): Boolean = runCatching {
+        val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
+        val resize = atm.javaClass.methods.firstOrNull {
+            it.name == "resizeTask" && it.parameterTypes.size == 3 &&
+                it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                it.parameterTypes[1] == Rect::class.java &&
+                it.parameterTypes[2] == Int::class.javaPrimitiveType
+        } ?: return false
+        resize.invoke(atm, taskId, null, 0)
+        true
+    }.onFailure {
+        Log.w(TAG, "relocate: clearTaskOverrideBounds failed for task $taskId: ${reason(it)}")
+    }.getOrDefault(false)
+
     /** (rootTaskId, displayId) of [pkg]'s current task, or null if it isn't running. */
-    private fun taskAndDisplayForPackage(pkg: String): Pair<Int, Int>? {
+    private fun taskAndDisplayForPackage(pkg: String): Pair<Int, Int>? =
+        taskInfoForPackage(pkg)?.let { it.taskId to it.displayId }
+
+    /** Inspects root task ID, display, windowing mode (e.g. PiP=2), and bounds for [pkg]. */
+    private fun taskInfoForPackage(pkg: String): TaskWindowInfo? {
         val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
         val infos = atm.javaClass.getMethod("getAllRootTaskInfos").invoke(atm) as List<*>
         for (info in infos) {
@@ -589,10 +752,36 @@ object DashServer {
             val top = runCatching { cls.getField("topActivity").get(info) as? ComponentName }.getOrNull()
             val base = runCatching { cls.getField("baseActivity").get(info) as? ComponentName }.getOrNull()
             if (top?.packageName == pkg || base?.packageName == pkg) {
-                return cls.getField("taskId").getInt(info) to cls.getField("displayId").getInt(info)
+                val taskId = cls.getField("taskId").getInt(info)
+                val dispId = cls.getField("displayId").getInt(info)
+                val (wm, bounds) = extractWindowingAndBounds(info)
+                return TaskWindowInfo(taskId = taskId, displayId = dispId, windowingMode = wm, bounds = bounds)
             }
         }
         return null
+    }
+
+    private fun extractWindowingAndBounds(rootTaskInfo: Any): Pair<Int, Rect?> {
+        var wm = 0
+        var bounds: Rect? = null
+        runCatching {
+            val config = rootTaskInfo.javaClass.getField("configuration").get(rootTaskInfo)
+            if (config != null) {
+                val winCfg = config.javaClass.getField("windowConfiguration").get(config)
+                if (winCfg != null) {
+                    wm = (winCfg.javaClass.getMethod("getWindowingMode").invoke(winCfg) as? Int) ?: 0
+                    val b = winCfg.javaClass.getMethod("getBounds").invoke(winCfg) as? Rect
+                    if (b != null) bounds = Rect(b)
+                }
+            }
+        }
+        if (bounds == null) {
+            runCatching {
+                val b = rootTaskInfo.javaClass.getField("bounds").get(rootTaskInfo) as? Rect
+                if (b != null) bounds = Rect(b)
+            }
+        }
+        return wm to bounds
     }
 
     /**

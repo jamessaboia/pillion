@@ -15,7 +15,11 @@ enum class DashStage {
     Error,
 }
 
-data class DashState(val stage: DashStage = DashStage.Idle, val message: String? = null)
+data class DashState(
+    val stage: DashStage = DashStage.Idle,
+    val message: String? = null,
+    val portReady: Boolean = false,
+)
 
 /**
  * Drives the "dedicated dash display" feature for the UI (onboarding + settings). The UI depends

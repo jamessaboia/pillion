@@ -22,6 +22,7 @@ import app.pillion.android.AndroidWifiLink
 import app.pillion.android.AndroidXmaxActionExecutor
 import app.pillion.android.AdbPairingCoordinator
 import app.pillion.android.CaptureService
+import app.pillion.android.DashHelper
 import app.pillion.android.DiagnosticLogs
 import app.pillion.android.GitHubUpdateChecker
 import app.pillion.android.SdlMirrorController
@@ -42,7 +43,12 @@ import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
 import app.pillion.ui.App
 import app.pillion.ui.XmaxPreviewFrame
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Owns the Android framework plumbing for a session: runtime permissions, the MediaProjection consent
@@ -55,7 +61,9 @@ class MainActivity : ComponentActivity() {
     private var pendingSdl = false // whether the in-flight projection grant is for the SDL/USB path
     private val settingsStore by lazy { AndroidSettingsStore(applicationContext) }
     private val wifiLink by lazy { AndroidWifiLink(applicationContext, ::requestWifiPermissions) }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val xmaxMediaAccessGranted = MutableStateFlow(false)
+    private val dashRuntimeReady = MutableStateFlow(true)
     private val xmaxPreviewBattery = MutableStateFlow<XmaxPhoneBattery?>(null)
     private val xmaxPreviewNowPlaying = MutableStateFlow<XmaxNowPlaying?>(null)
     private var previewBatteryMonitor: XmaxBatteryMonitor? = null
@@ -120,6 +128,7 @@ class MainActivity : ComponentActivity() {
         )
         val xmaxInstalledItems = XmaxInstalledAppsResolver.resolveItems(applicationContext)
         xmaxMediaAccessGranted.value = XmaxMediaSessionBridge.isNotificationAccessGranted(applicationContext)
+        refreshDashRuntimeReady()
         xmaxPreviewBattery.value = XmaxBatteryMonitor.readOnce(applicationContext)
         val mediaBridge = XmaxMediaSessionBridge(
             context = applicationContext,
@@ -169,6 +178,7 @@ class MainActivity : ComponentActivity() {
                     XmaxPreviewFrame(image = bitmap.asImageBitmap(), jpegBytes = jpeg.size)
                 },
                 castMode = CaptureService.mode,
+                dashRuntimeReady = dashRuntimeReady,
                 channelBusyHint = CaptureService.channelBusyHint,
                 streetCrossInstalled = streetCrossInstalled,
                 onOpenBusyChannelSettings = { openBusyChannelAppSettings(streetCrossInstalled) },
@@ -187,6 +197,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         xmaxMediaAccessGranted.value = XmaxMediaSessionBridge.isNotificationAccessGranted(applicationContext)
+        refreshDashRuntimeReady()
         previewMediaBridge?.refresh()
         CaptureService.refreshXmaxMediaAccess()
     }
@@ -195,6 +206,21 @@ class MainActivity : ComponentActivity() {
         previewBatteryMonitor?.stop()
         previewMediaBridge?.stop()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        ioScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun refreshDashRuntimeReady() {
+        if (!settingsStore.dashEnabled()) {
+            dashRuntimeReady.value = false
+            return
+        }
+        ioScope.launch {
+            dashRuntimeReady.value = DashHelper.isOfflineCapableReady(applicationContext)
+        }
     }
 
     @Suppress("DEPRECATION")

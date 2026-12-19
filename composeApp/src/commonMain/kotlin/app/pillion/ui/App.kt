@@ -24,6 +24,7 @@ import app.pillion.core.SettingsStore
 import app.pillion.core.ThemeMode
 import app.pillion.core.UpdateChecker
 import app.pillion.core.WifiLink
+import app.pillion.core.nowMs
 import app.pillion.core.headunit.HeadUnitProfile
 import app.pillion.core.headunit.HeadUnitRegistry
 import app.pillion.core.xmax.XmaxActionExecutor
@@ -38,6 +39,7 @@ import app.pillion.core.xmax.defaultXmaxMenuItems
 /** The upstream Pillion GitHub repository — linked in About & Licenses for attribution. */
 const val REPO_URL = "https://github.com/alexandrevega/pillion"
 const val POLYFORM_LICENSE_URL = "https://polyformproject.org/licenses/noncommercial/1.0.0"
+private const val PENDING_PAIRING_TTL_MS = 15L * 60L * 1000L
 
 /**
  * XMAX Ride entry point: locks directly to the Yamaha XMAX 300 NaviLite Bluetooth profile and
@@ -65,6 +67,7 @@ fun App(
     xmaxPreviewActionExecutor: XmaxActionExecutor? = null,
     renderXmaxPreview: ((XmaxDashState) -> XmaxPreviewFrame)? = null,
     castMode: StateFlow<CastMode> = MutableStateFlow(CastMode.NONE),
+    dashRuntimeReady: StateFlow<Boolean> = MutableStateFlow(true),
     channelBusyHint: StateFlow<Boolean> = MutableStateFlow(false),
     streetCrossInstalled: Boolean = false,
     onOpenBusyChannelSettings: (() -> Unit)? = null,
@@ -86,11 +89,16 @@ fun App(
         val controller = remember(profile.id) { controllerFor(profile) }
         val state by controller.state.collectAsState()
         val activeMode by castMode.collectAsState()
+        val runtimeReady by dashRuntimeReady.collectAsState()
         val busyHint by channelBusyHint.collectAsState()
         val quality = 45
         val maxFps = 5
+        val shouldResumePairing = remember(settingsStore, dashSetup) {
+            dashSetup != null && (settingsStore?.pendingPairingUntilMs() ?: 0L) > nowMs()
+        }
         var showSettings by rememberSaveable { mutableStateOf(false) }
-        var showDashOnboarding by rememberSaveable { mutableStateOf(false) }
+        var showDashOnboarding by rememberSaveable { mutableStateOf(shouldResumePairing) }
+        var dashOnboardingInitialStep by rememberSaveable { mutableStateOf(if (shouldResumePairing) 2 else 0) }
         var showXmaxPreview by rememberSaveable { mutableStateOf(false) }
         val liveXmaxController by xmaxLiveController.collectAsState()
         val mediaAccessGranted by xmaxMediaAccessGranted.collectAsState()
@@ -120,13 +128,17 @@ fun App(
         var dashEnabled by remember { mutableStateOf(settingsStore?.dashEnabled() ?: false) }
         val dashSetupState = dashSetup?.state?.collectAsState()?.value
         LaunchedEffect(dashSetupState?.stage) {
-            if (dashSetupState?.stage == DashStage.Connected && !dashEnabled) {
-                dashEnabled = true
-                settingsStore?.setDashEnabled(true)
+            if (dashSetupState?.stage == DashStage.Connected) {
+                settingsStore?.setPendingPairingUntilMs(0L)
+                if (!dashEnabled) {
+                    dashEnabled = true
+                    settingsStore?.setDashEnabled(true)
+                }
             }
         }
-        LaunchedEffect(dashEnabled, localPreviewController) {
-            localPreviewController.setLiveMapReady(dashEnabled)
+        val effectiveDashRuntimeReady = runtimeReady || dashSetupState?.stage == DashStage.Connected
+        LaunchedEffect(dashEnabled, effectiveDashRuntimeReady, localPreviewController) {
+            localPreviewController.setLiveMapReady(dashEnabled && effectiveDashRuntimeReady)
         }
         val dashResolution = remember { settingsStore?.dashResolution() ?: DashResolution.Scale22 }
         val dashDpi = remember { settingsStore?.dashDpi() ?: DashDpi.MIN }
@@ -136,7 +148,10 @@ fun App(
         BackHandler(enabled = showSettings || showDashOnboarding || showXmaxPreview) {
             when {
                 showXmaxPreview -> showXmaxPreview = false
-                showDashOnboarding -> showDashOnboarding = false
+                showDashOnboarding -> {
+                    settingsStore?.setPendingPairingUntilMs(0L)
+                    showDashOnboarding = false
+                }
                 else -> showSettings = false
             }
         }
@@ -157,13 +172,25 @@ fun App(
         } else if (showDashOnboarding && dashSetup != null) {
             DashOnboarding(
                 dash = dashSetup,
+                initialStep = dashOnboardingInitialStep,
+                onPairingStarted = {
+                    settingsStore?.setPendingPairingUntilMs(nowMs() + PENDING_PAIRING_TTL_MS)
+                },
+                onPairingCancelled = {
+                    settingsStore?.setPendingPairingUntilMs(0L)
+                },
                 onOptOut = {
+                    settingsStore?.setPendingPairingUntilMs(0L)
                     dashEnabled = false; settingsStore?.setDashEnabled(false); showDashOnboarding = false
                 },
                 onFinish = {
+                    settingsStore?.setPendingPairingUntilMs(0L)
                     dashEnabled = true; settingsStore?.setDashEnabled(true); showDashOnboarding = false
                 },
-                onClose = { showDashOnboarding = false },
+                onClose = {
+                    settingsStore?.setPendingPairingUntilMs(0L)
+                    showDashOnboarding = false
+                },
             )
         } else if (showSettings) {
             SettingsScreen(
@@ -171,8 +198,14 @@ fun App(
                 onThemeMode = { themeMode = it; settingsStore?.setThemeMode(it) },
                 dashSupported = dashSetup != null,
                 dashEnabled = dashEnabled,
-                onSetUpDash = { showDashOnboarding = true },
-                onDisableDash = { dashEnabled = false; settingsStore?.setDashEnabled(false) },
+                onSetUpDash = {
+                    dashOnboardingInitialStep = 0
+                    showDashOnboarding = true
+                },
+                onDisableDash = {
+                    settingsStore?.setPendingPairingUntilMs(0L)
+                    dashEnabled = false; settingsStore?.setDashEnabled(false)
+                },
                 onShareLogs = onShareLogs,
                 onBack = { showSettings = false },
             )
@@ -197,11 +230,15 @@ fun App(
                 onOpenMediaAccessSettings = onOpenMediaAccessSettings,
                 onOpenAppInfoSettings = onOpenAppInfoSettings,
                 onOpenDashSetup = if (dashSetup != null) {
-                    { showDashOnboarding = true }
+                    {
+                        dashOnboardingInitialStep = if (dashEnabled) 1 else 0
+                        showDashOnboarding = true
+                    }
                 } else {
                     null
                 },
                 dashReady = dashEnabled,
+                dashRuntimeReady = effectiveDashRuntimeReady,
                 channelBusyHint = busyHint,
                 streetCrossInstalled = streetCrossInstalled,
                 onOpenBusyChannelSettings = onOpenBusyChannelSettings,

@@ -65,7 +65,7 @@ class XmaxDashController(
     )
     val state: StateFlow<XmaxDashState> = _state.asStateFlow()
 
-    private val _roadBarText = MutableStateFlow(formatXmaxRoadBarText(_state.value))
+    private val _roadBarText = MutableStateFlow(formatXmaxRoadBarText(_state.value, stringsProvider()))
     /** Live string mirrored to Yamaha's native bottom bar (`CUR_ROAD_NAME_UPDATE svc=3`). */
     val roadBarText: StateFlow<String> = _roadBarText.asStateFlow()
 
@@ -78,6 +78,10 @@ class XmaxDashController(
     private var roadBarFlashSeq: Long = 0L
     private var roadBarFlashText: String? = null
     private var roadBarFlashCancel: (() -> Unit)? = null
+
+    private val batteryAlertLock = Any()
+    private var warnedBattery20 = false
+    private var warnedBattery10 = false
 
     @Volatile private var lastNavButtonAtMs: Long? = null
     @Volatile private var lastNavServiceType: Int? = null
@@ -352,30 +356,66 @@ class XmaxDashController(
         }
     }
 
-    /** Updates live phone battery telemetry displayed in the top-left status strip. */
+    /** Updates live phone battery telemetry displayed in the top-left status strip & low-battery `svc=3` alert. */
     fun updateBattery(battery: XmaxPhoneBattery?) {
         val normalized = battery?.copy(percent = battery.percent.coerceIn(0, 100))
         _state.update { current ->
             if (current.battery == normalized) current
             else current.copy(battery = normalized, version = current.version + 1)
         }
+        val alertPercent = checkLowBatteryAlert(normalized, _state.value.deckMode)
+        if (alertPercent != null) {
+            val strings = stringsProvider()
+            Logger.d("xmax-dash: low phone battery alert ${alertPercent}% via svc=3")
+            flashRoadBarText("${strings.roadBarBatteryLowPrefix}${alertPercent}%", ROAD_BAR_BATTERY_FLASH_DURATION_MS)
+        }
     }
+
+    private fun checkLowBatteryAlert(battery: XmaxPhoneBattery?, deckMode: XmaxDeckMode): Int? =
+        synchronized(batteryAlertLock) {
+            if (battery == null || battery.isCharging) {
+                warnedBattery20 = false
+                warnedBattery10 = false
+                return@synchronized null
+            }
+            if (battery.percent > BATTERY_ALERT_20_RESET) warnedBattery20 = false
+            if (battery.percent > BATTERY_ALERT_10_RESET) warnedBattery10 = false
+            if (deckMode != XmaxDeckMode.LIVE_MAP) return@synchronized null
+            when {
+                battery.percent <= BATTERY_ALERT_10_THRESHOLD && !warnedBattery10 -> {
+                    warnedBattery10 = true
+                    warnedBattery20 = true
+                    battery.percent
+                }
+                battery.percent <= BATTERY_ALERT_20_THRESHOLD && !warnedBattery20 -> {
+                    warnedBattery20 = true
+                    battery.percent
+                }
+                else -> null
+            }
+        }
 
     /** Updates live Spotify / active media playback metadata shown in the Hero Card & `svc=3` bar. */
     fun updateNowPlaying(nowPlaying: XmaxNowPlaying?) {
         val cleaned = nowPlaying?.takeIf { it.title.isNotBlank() }?.let {
             it.copy(title = it.title.trim(), artist = it.artist.trim())
         }
-        val prevTitle = _state.value.nowPlaying?.title
+        val prev = _state.value.nowPlaying
         _state.update { current ->
             if (current.nowPlaying == cleaned) current
             else current.copy(nowPlaying = cleaned, version = current.version + 1)
         }
-        if (cleaned?.title != prevTitle) {
-            // New track arrived from Spotify: supersede any transient ">> Next track" flash immediately.
+        val trackChanged = cleaned != null && prev != null && cleaned.title != prev.title
+        if (trackChanged && cleaned.isPlaying) {
+            // Reveal the newly started track for ~3 s across both Google Maps (over TBT streets)
+            // and Waze, superseding any transient ">> Next track" flash immediately.
+            flashRoadBarText(formatXmaxTrackFlashText(cleaned), ROAD_BAR_TRACK_CHANGE_FLASH_DURATION_MS)
+        } else if (cleaned?.title != prev?.title) {
             clearRoadBarFlash(sync = false)
+            syncRoadBarText()
+        } else {
+            syncRoadBarText()
         }
-        syncRoadBarText()
     }
 
     /** Updates live Google Maps Turn-by-Turn navigation guidance shown in the Hero Card & `svc=3` bar. */
@@ -581,24 +621,32 @@ class XmaxDashController(
         )
         Logger.d("xmax-dash: live-map-spotify action=${action.name} outcome=$outcomeTag via=$source")
         if (result.getOrNull() is XmaxActionOutcome.Success) {
-            val flashText = when (action) {
-                XmaxSpotifyAction.NEXT -> strings.roadBarNextTrack
+            val (flashText, durationMs) = when (action) {
+                XmaxSpotifyAction.NEXT -> strings.roadBarNextTrack to ROAD_BAR_FLASH_DURATION_MS
                 XmaxSpotifyAction.TOGGLE_PLAY_PAUSE ->
-                    if (stateSnapshot.nowPlaying?.isPlaying == true) strings.roadBarPaused else strings.roadBarPlaying
-                else -> null
+                    if (stateSnapshot.nowPlaying?.isPlaying == true) {
+                        strings.roadBarPaused to ROAD_BAR_PAUSE_FLASH_DURATION_MS
+                    } else {
+                        val resumeText = stateSnapshot.nowPlaying
+                            ?.takeIf { it.title.isNotBlank() }
+                            ?.let(::formatXmaxTrackFlashText)
+                            ?: strings.roadBarPlaying
+                        resumeText to ROAD_BAR_FLASH_DURATION_MS
+                    }
+                else -> null to 0L
             }
-            if (!flashText.isNullOrBlank()) {
-                flashRoadBarText(flashText)
+            if (!flashText.isNullOrBlank() && durationMs > 0L) {
+                flashRoadBarText(flashText, durationMs)
             }
         }
     }
 
-    private fun flashRoadBarText(text: String) {
+    private fun flashRoadBarText(text: String, durationMs: Long = ROAD_BAR_FLASH_DURATION_MS) {
         val seq = synchronized(roadBarFlashLock) {
             roadBarFlashCancel?.invoke()
             val nextSeq = ++roadBarFlashSeq
             roadBarFlashText = text
-            roadBarFlashCancel = scheduleDelayed(ROAD_BAR_FLASH_DURATION_MS) {
+            roadBarFlashCancel = scheduleDelayed(durationMs) {
                 val cleared = synchronized(roadBarFlashLock) {
                     if (roadBarFlashSeq == nextSeq) {
                         roadBarFlashText = null
@@ -830,7 +878,7 @@ class XmaxDashController(
 
     private fun syncRoadBarText() {
         val flash = synchronized(roadBarFlashLock) { roadBarFlashText }
-        val formatted = flash ?: formatXmaxRoadBarText(_state.value)
+        val formatted = flash ?: formatXmaxRoadBarText(_state.value, stringsProvider())
         if (_roadBarText.value != formatted) {
             _roadBarText.value = formatted
         }
@@ -879,6 +927,13 @@ class XmaxDashController(
         const val DEFAULT_FEEDBACK_DURATION_MS = 2500L
         const val DEFAULT_SPOTIFY_BACK_DOUBLE_TAP_WINDOW_MS = 450L
         const val ROAD_BAR_FLASH_DURATION_MS = 1800L
+        const val ROAD_BAR_PAUSE_FLASH_DURATION_MS = 2000L
+        const val ROAD_BAR_TRACK_CHANGE_FLASH_DURATION_MS = 3000L
+        const val ROAD_BAR_BATTERY_FLASH_DURATION_MS = 4000L
+        const val BATTERY_ALERT_20_THRESHOLD = 20
+        const val BATTERY_ALERT_20_RESET = 25
+        const val BATTERY_ALERT_10_THRESHOLD = 10
+        const val BATTERY_ALERT_10_RESET = 15
         const val CADENCE_BURST_MAX_GAP_MS = 600L
         const val SOURCE_UP_CONFIRM = "UP_CONFIRM"
         const val SOURCE_UP_DIRECT = "UP_DIRECT"
