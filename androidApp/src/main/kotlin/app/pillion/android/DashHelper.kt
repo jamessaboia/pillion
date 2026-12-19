@@ -33,6 +33,7 @@ object DashHelper {
     // (which pkills it) until it's had time to come up, or the watchdog thrashes in a respawn loop.
     private const val SPAWN_GRACE_MS = 8_000L
     private const val TOKEN_FILE = "dash_helper_token"
+    private const val APK_STAMP_FILE = "dash_helper_apk_stamp"
 
     @Volatile private var lastSpawnAt = 0L
     // Watchdog lifecycle must never wait for ensureRunning() holding the helper/ADB lock.
@@ -45,12 +46,15 @@ object DashHelper {
         dashResolution: DashResolution,
         preferExisting: Boolean = false,
     ) {
-        if (preferExisting && isRunning(context.applicationContext)) {
-            Log.d(TAG, "dash: using existing helper")
-            return
+        val appContext = context.applicationContext
+        if (preferExisting && isRunning(appContext)) {
+            if (isSameApkBuild(appContext)) {
+                Log.d(TAG, "dash: using existing helper")
+                return
+            }
+            Log.i(TAG, "dash: APK updated since helper spawned — respawning helper")
         }
 
-        val appContext = context.applicationContext
         val adb = PillionAdb.getInstance(appContext)
         if (!ensureConnected(adb, appContext)) {
             if (isRunning(appContext)) {
@@ -259,7 +263,25 @@ object DashHelper {
             }
         runCatching { stream.close() }
         lastSpawnAt = SystemClock.elapsedRealtime()
+        writeApkStamp(context)
         Log.d(TAG, "dash: helper spawned (detached to init)")
+    }
+
+    private fun currentApkStamp(context: Context): String? = runCatching {
+        @Suppress("DEPRECATION")
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        info.lastUpdateTime.toString()
+    }.getOrNull()
+
+    private fun writeApkStamp(context: Context) {
+        val stamp = currentApkStamp(context) ?: return
+        runCatching { File(context.filesDir, APK_STAMP_FILE).writeText(stamp) }
+    }
+
+    private fun isSameApkBuild(context: Context): Boolean {
+        val current = currentApkStamp(context) ?: return true
+        val saved = runCatching { File(context.filesDir, APK_STAMP_FILE).readText().trim() }.getOrNull()
+        return saved != null && saved == current
     }
 
     private fun waitUntilRunning(context: Context): Boolean {

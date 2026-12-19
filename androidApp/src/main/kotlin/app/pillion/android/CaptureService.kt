@@ -768,16 +768,16 @@ class CaptureService : Service() {
         private const val XMAX_MAX_FPS = 5
         private const val XMAX_POST_ACK_GAP_MS = 65L
         /**
-         * Yamaha XMAX 300 CCU (`006-B3952-03`) shows a blue loading spinner after ~2–5 s of zero
-         * image frames and drops Bluetooth ACL after ~30–35 s of image silence. A gentle 2 fps
-         * (500 ms) heartbeat keeps the link rock-solid while cutting static JPEG decodes by 5–7x
-         * and still pushing every button/UI change with 0 ms delay.
+         * Yamaha XMAX 300 CCU (`006-B3952-03`) shows a blue loading spinner after ~5 s of zero
+         * image frames and drops Bluetooth ACL after ~30–35 s of image silence. A gentle 1500 ms
+         * (~0.67 fps) heartbeat keeps ≥ 3 frames inside any 5 s window while cutting static JPEG
+         * decodes by 3x vs 500 ms and still pushing every button/UI change with 0 ms delay.
          */
-        private const val XMAX_STATIC_KEEPALIVE_MS = 500L
+        private const val XMAX_STATIC_KEEPALIVE_MS = 1500L
         private const val NOTIF_ID = 1
         private const val CHANNEL_ID = "pillion"
         private const val TAG = "Pillion"
-        private const val MAX_SESSION_MS = 3L * 60 * 60 * 1000 // 3h safety cap
+        private const val MAX_SESSION_MS = 12L * 60 * 60 * 1000 // 12h full-day touring cap
         const val ACTION_STOP = "app.pillion.action.STOP"
         const val EXTRA_QUALITY = "quality"
         const val EXTRA_MAX_FPS = "maxFps"

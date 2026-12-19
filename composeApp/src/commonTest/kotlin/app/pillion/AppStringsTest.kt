@@ -60,11 +60,27 @@ class AppStringsTest {
 
         // Yamaha CCU svc=3 font safety: avoid surrogate-pair emojis in roadBar flash copy
         listOf(en, pt).forEach { s ->
-            listOf(s.roadBarNextTrack, s.roadBarPlaying, s.roadBarPaused).forEach { text ->
+            listOf(
+                s.roadBarNextTrack,
+                s.roadBarPlaying,
+                s.roadBarPaused,
+                s.roadBarBatteryLowPrefix,
+                s.roadBarPhoneWarmPrefix,
+                s.roadBarPhoneHotPrefix,
+            ).forEach { text ->
                 assertTrue(text.isNotBlank())
                 assertFalse(text.any { it.isHighSurrogate() || it.isLowSurrogate() })
             }
         }
+
+        // SPEC-11 localized onboarding & thermal alerts
+        assertNotEquals(en.roadBarPhoneWarmPrefix, pt.roadBarPhoneWarmPrefix)
+        assertNotEquals(en.roadBarPhoneHotPrefix, pt.roadBarPhoneHotPrefix)
+        assertNotEquals(en.dashOnboardQuickTitle, pt.dashOnboardQuickTitle)
+        assertNotEquals(en.dashOnboardDevGuideSamsung, pt.dashOnboardDevGuideSamsung)
+        assertNotEquals(en.dashOnboardDevGuideXiaomi, pt.dashOnboardDevGuideXiaomi)
+        assertNotEquals(en.dashOnboardDevGuideMotorola, pt.dashOnboardDevGuideMotorola)
+        assertNotEquals(en.dashOnboardWifiBannerTitle, pt.dashOnboardWifiBannerTitle)
     }
 
     @Test

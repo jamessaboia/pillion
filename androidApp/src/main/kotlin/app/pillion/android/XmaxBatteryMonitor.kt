@@ -63,7 +63,13 @@ class XmaxBatteryMonitor(
             val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 status == BatteryManager.BATTERY_STATUS_FULL ||
                 plugged != 0
-            return XmaxPhoneBattery(percent = percent, isCharging = charging)
+            val tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                .takeIf { it in 1..1500 }
+            return XmaxPhoneBattery(
+                percent = percent,
+                isCharging = charging,
+                temperatureTenthsC = tempTenths,
+            )
         }
     }
 }

@@ -107,14 +107,15 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { }
 
-    private var startPairingAssistantOnNotifGrant = false
+    private var pendingNotifGrantAction: (() -> Unit)? = null
+    private var dashSetupRef: AndroidDashSetup? = null
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val shouldStart = startPairingAssistantOnNotifGrant
-        startPairingAssistantOnNotifGrant = false
-        if (granted && shouldStart) AdbPairingCoordinator.start(applicationContext)
+        val action = pendingNotifGrantAction
+        pendingNotifGrantAction = null
+        if (granted) action?.invoke()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,6 +127,7 @@ class MainActivity : ComponentActivity() {
             context = applicationContext,
             requestNotificationPermission = ::requestNotificationPermission,
         )
+        dashSetupRef = dashSetup
         val xmaxInstalledItems = XmaxInstalledAppsResolver.resolveItems(applicationContext)
         xmaxMediaAccessGranted.value = XmaxMediaSessionBridge.isNotificationAccessGranted(applicationContext)
         refreshDashRuntimeReady()
@@ -198,6 +200,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         xmaxMediaAccessGranted.value = XmaxMediaSessionBridge.isNotificationAccessGranted(applicationContext)
         refreshDashRuntimeReady()
+        dashSetupRef?.refreshEnvironment()
         previewMediaBridge?.refresh()
         CaptureService.refreshXmaxMediaAccess()
     }
@@ -365,11 +368,11 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    private fun requestNotificationPermission(startAssistantOnGrant: Boolean) {
+    private fun requestNotificationPermission(onGranted: (() -> Unit)?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            startPairingAssistantOnNotifGrant = startAssistantOnGrant
+            pendingNotifGrantAction = onGranted
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }

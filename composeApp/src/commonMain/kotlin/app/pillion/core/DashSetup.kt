@@ -2,6 +2,25 @@ package app.pillion.core
 
 import kotlinx.coroutines.flow.StateFlow
 
+/** Recognized Android manufacturer families for tailored Developer Options onboarding guides. */
+enum class DashDeviceBrand {
+    SAMSUNG,
+    XIAOMI,
+    MOTOROLA,
+    GENERIC,
+}
+
+/** Pure KMP classifier mapping `Build.MANUFACTURER` / `Build.BRAND` to a tailored setup guide. */
+fun classifyDeviceBrand(manufacturer: String?, brand: String? = null): DashDeviceBrand {
+    val combined = "${manufacturer.orEmpty()} ${brand.orEmpty()}".lowercase()
+    return when {
+        "samsung" in combined -> DashDeviceBrand.SAMSUNG
+        "xiaomi" in combined || "redmi" in combined || "poco" in combined -> DashDeviceBrand.XIAOMI
+        "motorola" in combined || combined.split(' ', '-', '_').any { it == "moto" } -> DashDeviceBrand.MOTOROLA
+        else -> DashDeviceBrand.GENERIC
+    }
+}
+
 /** Lifecycle of the dedicated-dash setup and session. */
 enum class DashStage {
     /** Not connected — needs pairing (first time) or a reconnect. */
@@ -19,6 +38,10 @@ data class DashState(
     val stage: DashStage = DashStage.Idle,
     val message: String? = null,
     val portReady: Boolean = false,
+    val wifiConnected: Boolean = true,
+    val developerOptionsEnabled: Boolean = true,
+    val deviceBrand: DashDeviceBrand = DashDeviceBrand.GENERIC,
+    val quickReconnectActive: Boolean = false,
 )
 
 /**
@@ -36,10 +59,24 @@ interface DashSetup {
     /** Request notification permission upfront when entering the setup wizard (no-op if already granted). */
     fun ensureNotificationPermission() {}
 
+    /** Refresh live Wi-Fi, Developer Options, and runtime readiness flags (e.g. on Activity resume). */
+    fun refreshEnvironment() {}
+
+    /** Open Android's About Phone screen so the user can enable Developer Options. */
+    fun openAboutPhoneSettings() {}
+
     /** Start pairing service discovery and show the notification used to enter the pairing code. */
     fun startPairingAssistant()
 
-    /** Open Android's Developer options screen so the user can enable Wireless debugging. */
+    /** Start post-reboot mDNS reconnect discovery reusing the saved key (zero 6-digit code). */
+    fun startQuickReconnect() {
+        connect()
+    }
+
+    /** Cancel background pairing/reconnect discovery and active setup notifications. */
+    fun stopAssistants() {}
+
+    /** Open Android's Developer options screen (highlighting Wireless debugging where supported). */
     fun openWirelessDebuggingSettings()
 
     /** Pair using auto-discovered port, or parse a fallback "port code" submission. */

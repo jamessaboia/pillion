@@ -71,10 +71,11 @@ data class XmaxSpeedReading(
     val unit: SpeedUnit,
 )
 
-/** Phone battery telemetry shown in the XMAX Dash left status header. */
+/** Phone battery telemetry shown in the XMAX Dash left status header (plus optional thermal sensor in tenths of °C). */
 data class XmaxPhoneBattery(
     val percent: Int,
     val isCharging: Boolean = false,
+    val temperatureTenthsC: Int? = null,
 )
 
 /** Live media playback metadata (Spotify-first) rendered in the left Hero Card. */

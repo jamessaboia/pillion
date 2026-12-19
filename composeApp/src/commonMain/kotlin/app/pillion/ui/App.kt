@@ -98,7 +98,8 @@ fun App(
         }
         var showSettings by rememberSaveable { mutableStateOf(false) }
         var showDashOnboarding by rememberSaveable { mutableStateOf(shouldResumePairing) }
-        var dashOnboardingInitialStep by rememberSaveable { mutableStateOf(if (shouldResumePairing) 2 else 0) }
+        var dashOnboardingInitialStep by rememberSaveable { mutableStateOf(if (shouldResumePairing) 3 else 0) }
+        var dashOnboardingQuickReconnect by rememberSaveable { mutableStateOf(false) }
         var showXmaxPreview by rememberSaveable { mutableStateOf(false) }
         val liveXmaxController by xmaxLiveController.collectAsState()
         val mediaAccessGranted by xmaxMediaAccessGranted.collectAsState()
@@ -149,6 +150,7 @@ fun App(
             when {
                 showXmaxPreview -> showXmaxPreview = false
                 showDashOnboarding -> {
+                    dashSetup?.stopAssistants()
                     settingsStore?.setPendingPairingUntilMs(0L)
                     showDashOnboarding = false
                 }
@@ -173,6 +175,7 @@ fun App(
             DashOnboarding(
                 dash = dashSetup,
                 initialStep = dashOnboardingInitialStep,
+                quickReconnectMode = dashOnboardingQuickReconnect,
                 onPairingStarted = {
                     settingsStore?.setPendingPairingUntilMs(nowMs() + PENDING_PAIRING_TTL_MS)
                 },
@@ -199,6 +202,7 @@ fun App(
                 dashSupported = dashSetup != null,
                 dashEnabled = dashEnabled,
                 onSetUpDash = {
+                    dashOnboardingQuickReconnect = dashEnabled && !effectiveDashRuntimeReady
                     dashOnboardingInitialStep = 0
                     showDashOnboarding = true
                 },
@@ -231,7 +235,8 @@ fun App(
                 onOpenAppInfoSettings = onOpenAppInfoSettings,
                 onOpenDashSetup = if (dashSetup != null) {
                     {
-                        dashOnboardingInitialStep = if (dashEnabled) 1 else 0
+                        dashOnboardingQuickReconnect = dashEnabled && !effectiveDashRuntimeReady
+                        dashOnboardingInitialStep = if (dashEnabled && effectiveDashRuntimeReady) 2 else 0
                         showDashOnboarding = true
                     }
                 } else {

@@ -82,6 +82,8 @@ class XmaxDashController(
     private val batteryAlertLock = Any()
     private var warnedBattery20 = false
     private var warnedBattery10 = false
+    private var warnedTempWarm = false
+    private var warnedTempHot = false
 
     @Volatile private var lastNavButtonAtMs: Long? = null
     @Volatile private var lastNavServiceType: Int? = null
@@ -356,20 +358,50 @@ class XmaxDashController(
         }
     }
 
-    /** Updates live phone battery telemetry displayed in the top-left status strip & low-battery `svc=3` alert. */
+    /** Updates live phone battery & thermal telemetry displayed in the top-left strip and `svc=3` alerts. */
     fun updateBattery(battery: XmaxPhoneBattery?) {
         val normalized = battery?.copy(percent = battery.percent.coerceIn(0, 100))
         _state.update { current ->
             if (current.battery == normalized) current
             else current.copy(battery = normalized, version = current.version + 1)
         }
+        val thermalAlert = checkThermalAlert(normalized)
         val alertPercent = checkLowBatteryAlert(normalized, _state.value.deckMode)
-        if (alertPercent != null) {
-            val strings = stringsProvider()
+        val strings = stringsProvider()
+        if (thermalAlert != null) {
+            val (isHot, degreesC) = thermalAlert
+            val prefix = if (isHot) strings.roadBarPhoneHotPrefix else strings.roadBarPhoneWarmPrefix
+            Logger.d("xmax-dash: phone thermal alert ${degreesC}C (hot=$isHot) via svc=3")
+            flashRoadBarText("${prefix}${degreesC}C", ROAD_BAR_THERMAL_FLASH_DURATION_MS)
+        } else if (alertPercent != null) {
             Logger.d("xmax-dash: low phone battery alert ${alertPercent}% via svc=3")
             flashRoadBarText("${strings.roadBarBatteryLowPrefix}${alertPercent}%", ROAD_BAR_BATTERY_FLASH_DURATION_MS)
         }
     }
+
+    private fun checkThermalAlert(battery: XmaxPhoneBattery?): Pair<Boolean, Int>? =
+        synchronized(batteryAlertLock) {
+            val tempTenths = battery?.temperatureTenthsC
+            if (tempTenths == null) {
+                warnedTempWarm = false
+                warnedTempHot = false
+                return@synchronized null
+            }
+            if (tempTenths < THERMAL_ALERT_WARM_RESET_TENTHS_C) warnedTempWarm = false
+            if (tempTenths < THERMAL_ALERT_HOT_RESET_TENTHS_C) warnedTempHot = false
+            when {
+                tempTenths >= THERMAL_ALERT_HOT_TENTHS_C && !warnedTempHot -> {
+                    warnedTempHot = true
+                    warnedTempWarm = true
+                    true to (tempTenths / 10)
+                }
+                tempTenths >= THERMAL_ALERT_WARM_TENTHS_C && !warnedTempWarm -> {
+                    warnedTempWarm = true
+                    false to (tempTenths / 10)
+                }
+                else -> null
+            }
+        }
 
     private fun checkLowBatteryAlert(battery: XmaxPhoneBattery?, deckMode: XmaxDeckMode): Int? =
         synchronized(batteryAlertLock) {
@@ -930,10 +962,15 @@ class XmaxDashController(
         const val ROAD_BAR_PAUSE_FLASH_DURATION_MS = 2000L
         const val ROAD_BAR_TRACK_CHANGE_FLASH_DURATION_MS = 3000L
         const val ROAD_BAR_BATTERY_FLASH_DURATION_MS = 4000L
+        const val ROAD_BAR_THERMAL_FLASH_DURATION_MS = 4000L
         const val BATTERY_ALERT_20_THRESHOLD = 20
         const val BATTERY_ALERT_20_RESET = 25
         const val BATTERY_ALERT_10_THRESHOLD = 10
         const val BATTERY_ALERT_10_RESET = 15
+        const val THERMAL_ALERT_WARM_TENTHS_C = 430
+        const val THERMAL_ALERT_WARM_RESET_TENTHS_C = 400
+        const val THERMAL_ALERT_HOT_TENTHS_C = 460
+        const val THERMAL_ALERT_HOT_RESET_TENTHS_C = 430
         const val CADENCE_BURST_MAX_GAP_MS = 600L
         const val SOURCE_UP_CONFIRM = "UP_CONFIRM"
         const val SOURCE_UP_DIRECT = "UP_DIRECT"

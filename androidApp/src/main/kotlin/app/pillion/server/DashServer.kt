@@ -108,6 +108,7 @@ object DashServer {
     private var captureReader: ImageReader? = null
     private var captureHandler: Handler? = null
     @Volatile private var sizeConfigured = false
+    @Volatile private var pendingDisplayRebuild = false
     // Read on the capture/encode thread, written from the control channel (SIZE) — must be volatile.
     @Volatile private var outputWidth = 480
     @Volatile private var outputHeight = 240
@@ -115,6 +116,7 @@ object DashServer {
     private var marginColor = DashMarginColor.Black
     private var quality = 40
     private var lastEncodeMs = 0L
+    private var lastEncodeErrorLogMs = 0L
     private var encodeWindowStartMs = 0L
     private var encodeFrames = 0
     private var encodeBytes = 0L
@@ -250,14 +252,21 @@ object DashServer {
                 }
                 consecutiveEmptyFrames++
             } else {
+                if (!hadNonEmptyFrame) {
+                    Log.i(TAG, "encode: first frame ready (${jpeg.size} B, ${encodeMs} ms)")
+                }
                 hadNonEmptyFrame = true
                 consecutiveEmptyFrames = 0
             }
             latestJpeg = jpeg
             latestSeq++
             logEncodeStats(jpeg.size, encodeMs)
-        } catch (_: Throwable) {
-            // drop this frame
+        } catch (t: Throwable) {
+            val errNow = System.currentTimeMillis()
+            if (errNow - lastEncodeErrorLogMs >= 2000L) {
+                lastEncodeErrorLogMs = errNow
+                Log.w(TAG, "encode: frame dropped (${t.javaClass.simpleName}: ${t.message})")
+            }
         } finally {
             image.close()
         }
@@ -426,7 +435,8 @@ object DashServer {
             synchronized(displayLock) { try {
                 // An app-side TCP reconnect does not imply a restarted helper/VD.
                 // Keep its last valid JPEG if every rendering parameter still matches.
-                val reuse = sizeConfigured && display != null && captureReader != null &&
+                val reuse = sizeConfigured && !pendingDisplayRebuild &&
+                    display != null && captureReader != null &&
                     capturing && latestJpeg != null &&
                     virtualWidth == size.width && virtualHeight == size.height &&
                     outputWidth == w && outputHeight == h &&
@@ -439,7 +449,16 @@ object DashServer {
                 }
                 sizeConfigured = false
                 latestJpeg = null
-                if (size.width != virtualWidth || size.height != virtualHeight) {
+                val geometryChanged = size.width != virtualWidth || size.height != virtualHeight || requestedDpi != virtualDpi
+                if (!isDisplayOn()) {
+                    // Android 16 / One UI BLASTBufferQueue can stall if vd.resize()/setSurface()
+                    // runs on a sleeping VirtualDisplay; save the new geometry now and let
+                    // ensureDashDisplayOn("promote") build a fresh awake VirtualDisplay + ImageReader.
+                    virtualWidth = size.width
+                    virtualHeight = size.height
+                    virtualDpi = requestedDpi
+                    if (geometryChanged) pendingDisplayRebuild = true
+                } else if (size.width != virtualWidth || size.height != virtualHeight) {
                     val vd = display ?: error("virtual display missing")
                     val newReader = ImageReader.newInstance(
                         size.width, size.height, PixelFormat.RGBA_8888, 2,
@@ -456,11 +475,14 @@ object DashServer {
                     captureReader = newReader
                     virtualWidth = size.width
                     virtualHeight = size.height
+                    virtualDpi = requestedDpi
+                    pendingDisplayRebuild = false
                     previous?.close()
                 } else if (requestedDpi != virtualDpi) {
                     (display ?: error("virtual display missing")).resize(size.width, size.height, requestedDpi)
+                    virtualDpi = requestedDpi
+                    pendingDisplayRebuild = false
                 }
-                virtualDpi = requestedDpi
                 margins = requestedMargins
                 marginColor = requestedColor
                 quality = requestedQuality
@@ -469,7 +491,7 @@ object DashServer {
                 latestJpeg = null
                 sizeConfigured = true
                 successful = true
-                Log.i(TAG, "VD SIZE_READY revision=$revision virtual=${size.width}x${size.height} output=${w}x$h dpi=$virtualDpi quality=$quality margins=${margins.left},${margins.bottom} color=${marginColor.name}")
+                Log.i(TAG, "VD SIZE_READY revision=$revision virtual=${size.width}x${size.height} output=${w}x$h dpi=$virtualDpi quality=$quality margins=${margins.left},${margins.bottom} color=${marginColor.name} deferredRebuild=$pendingDisplayRebuild")
             } catch (t: Throwable) {
                 Log.e(TAG, "VD resize failed; frame output held", t)
             } finally {
@@ -909,6 +931,13 @@ object DashServer {
      */
     private fun ensureDashDisplayOn(reason: String): Boolean = synchronized(displayLock) {
         if (displayId < 0) return false
+        if (pendingDisplayRebuild) {
+            Log.i(TAG, "power: rebuilding display $displayId for deferred geometry ${virtualWidth}x$virtualHeight ($reason)")
+            pendingDisplayRebuild = false
+            val rebuilt = recreateDisplay()
+            if (!rebuilt) pendingDisplayRebuild = true
+            return rebuilt
+        }
         if (isDisplayOn()) {
             holdDashAwake()
             return true
@@ -925,32 +954,45 @@ object DashServer {
     }
 
     /**
-     * Swap in a fresh trusted display on the same ImageReader (same size/dpi), so the encoder and the
-     * app's frame stream continue untouched. The promoted task is moved before the old display is
-     * released — releasing first would bounce it onto the phone screen.
+     * Swap in a fresh trusted display backed by a **brand-new ImageReader** (never recycling a
+     * detached Surface across VirtualDisplays, which can stall BufferQueue delivery on Android 16).
+     * The promoted task is moved before the old display is released — releasing first would bounce
+     * it onto the phone screen.
      */
     private fun recreateDisplay(): Boolean {
         val dm = displayManager ?: return false
         val old = display ?: return false
-        val reader = captureReader ?: return false
+        val oldReader = captureReader
+        val handler = captureHandler ?: return false
         releaseDashWakeLock()
-        runCatching { old.surface = null } // a Surface can feed only one VirtualDisplay
+        val newReader = runCatching {
+            ImageReader.newInstance(virtualWidth, virtualHeight, PixelFormat.RGBA_8888, 2).apply {
+                setOnImageAvailableListener({ ir -> onImage(ir) }, handler)
+            }
+        }.getOrElse {
+            Log.e(TAG, "power: failed to allocate fresh ImageReader (${virtualWidth}x$virtualHeight)", it)
+            return false
+        }
         val fresh = runCatching {
-            createDashDisplay(dm, "pillion-dash", virtualWidth, virtualHeight, virtualDpi, reader.surface)
+            createDashDisplay(dm, "pillion-dash", virtualWidth, virtualHeight, virtualDpi, newReader.surface)
         }.getOrElse {
             Log.e(TAG, "power: recreate failed; keeping display $displayId", it)
-            runCatching { old.surface = reader.surface }
+            runCatching { newReader.close() }
             return false
         }
         val oldId = displayId
+        captureReader = newReader
         display = fresh
         displayId = fresh.display.displayId
+        latestJpeg = null
         holdDashAwake()
         val component = lastComponent
         if (capturing && component != null) relocateApp(component, displayId)
+        runCatching { old.surface = null }
         runCatching { old.release() }
+        runCatching { oldReader?.close() }
         val on = awaitDisplayOn(DISPLAY_ON_WAIT_MS)
-        Log.i(TAG, "power: display $oldId replaced by $displayId (on=$on)")
+        Log.i(TAG, "power: display $oldId replaced by $displayId with fresh ImageReader (${virtualWidth}x$virtualHeight, on=$on)")
         return on
     }
 
@@ -1341,19 +1383,22 @@ object DashServer {
     }
 
     private fun toJpeg(image: Image): ByteArray {
+        val imgW = image.width
+        val imgH = image.height
         val plane = image.planes[0]
         val pixelStride = plane.pixelStride
-        val rowPadding = plane.rowStride - pixelStride * virtualWidth
+        val rowPadding = plane.rowStride - pixelStride * imgW
+        val paddedWidth = imgW + if (pixelStride > 0 && rowPadding > 0) rowPadding / pixelStride else 0
         val padded = Bitmap.createBitmap(
-            virtualWidth + if (pixelStride > 0) rowPadding / pixelStride else 0,
-            virtualHeight,
+            paddedWidth,
+            imgH,
             Bitmap.Config.ARGB_8888,
         )
         padded.copyPixelsFromBuffer(plane.buffer)
-        val bitmap = if (rowPadding == 0) {
+        val bitmap = if (paddedWidth == imgW) {
             padded
         } else {
-            Bitmap.createBitmap(padded, 0, 0, virtualWidth, virtualHeight)
+            Bitmap.createBitmap(padded, 0, 0, imgW, imgH)
         }
         val usableWidth = outputWidth - margins.left
         val usableHeight = outputHeight - margins.bottom

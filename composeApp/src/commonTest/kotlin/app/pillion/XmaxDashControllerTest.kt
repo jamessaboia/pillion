@@ -867,6 +867,64 @@ class XmaxDashControllerTest {
         assertEquals(2, manualExits)
     }
 
+    @Test
+    fun thermalAlertFlashesOnceAt43And46WithCoolingHysteresisAndPtBrAndEnCopy() {
+        val scheduled = mutableListOf<Pair<Long, () -> Unit>>()
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE, PKG_SPOTIFY), StringsPtBr),
+            initialLiveMapReady = true,
+            stringsProvider = { StringsPtBr },
+            scheduleDelayed = { delayMs, block ->
+                scheduled += delayMs to block
+                {}
+            },
+        )
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Blinding Lights", artist = "The Weeknd", isPlaying = true))
+        assertEquals("Blinding Lights - The Weeknd", controller.roadBarText.value)
+
+        // Below 43.0 C -> no alert
+        controller.updateBattery(XmaxPhoneBattery(percent = 80, isCharging = true, temperatureTenthsC = 425))
+        assertEquals("Blinding Lights - The Weeknd", controller.roadBarText.value)
+
+        // Crossing 43.0 C -> 1-shot warm alert for 4.0 s (even in LAUNCHER & while charging in glovebox)
+        controller.updateBattery(XmaxPhoneBattery(percent = 80, isCharging = true, temperatureTenthsC = 432))
+        assertEquals("! Celular quente 43C", controller.roadBarText.value)
+        assertEquals(XmaxDashController.ROAD_BAR_THERMAL_FLASH_DURATION_MS, scheduled.last().first)
+
+        // Flash expires -> restores normal bar
+        scheduled.removeLast().second.invoke()
+        assertEquals("Blinding Lights - The Weeknd", controller.roadBarText.value)
+
+        // Staying warm (44.0 C / 41.0 C) does NOT spam
+        controller.updateBattery(XmaxPhoneBattery(percent = 79, isCharging = true, temperatureTenthsC = 440))
+        assertEquals("Blinding Lights - The Weeknd", controller.roadBarText.value)
+        controller.updateBattery(XmaxPhoneBattery(percent = 79, isCharging = true, temperatureTenthsC = 410))
+        controller.updateBattery(XmaxPhoneBattery(percent = 78, isCharging = true, temperatureTenthsC = 435))
+        assertEquals("Blinding Lights - The Weeknd", controller.roadBarText.value)
+
+        // Crossing 46.0 C -> 1-shot critical heat alert
+        controller.updateBattery(XmaxPhoneBattery(percent = 78, isCharging = true, temperatureTenthsC = 465))
+        assertEquals("! ALERTA CALOR 46C", controller.roadBarText.value)
+        scheduled.removeLast().second.invoke()
+        assertEquals("Blinding Lights - The Weeknd", controller.roadBarText.value)
+
+        // Cooling below 40.0 C resets both warm and hot hysteresis
+        controller.updateBattery(XmaxPhoneBattery(percent = 77, isCharging = false, temperatureTenthsC = 395))
+        controller.updateBattery(XmaxPhoneBattery(percent = 76, isCharging = false, temperatureTenthsC = 430))
+        assertEquals("! Celular quente 43C", controller.roadBarText.value)
+
+        // Verify EN copy as well
+        val enController = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS), StringsEn),
+            stringsProvider = { StringsEn },
+            scheduleDelayed = { _, _ -> {} },
+        )
+        enController.updateBattery(XmaxPhoneBattery(percent = 65, isCharging = true, temperatureTenthsC = 431))
+        assertEquals("! Phone warm 43C", enController.roadBarText.value)
+        enController.updateBattery(XmaxPhoneBattery(percent = 64, isCharging = true, temperatureTenthsC = 468))
+        assertEquals("! HEAT ALERT 46C", enController.roadBarText.value)
+    }
+
     private fun buildHandshakeInbound(): ByteArray {
         val secData = ByteArray(16) { 0x0a }
         return NaviLiteCodec.build(1, ServiceType.ESN_UPDATE, PDT_VALUE, "YCCU".encodeToByteArray()) +
