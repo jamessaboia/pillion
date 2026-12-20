@@ -67,6 +67,7 @@ internal fun SettingsScreen(
     onAutoStopMinutes: (Int) -> Unit = {},
     btPromptEnabled: Boolean = true,
     onBtPromptEnabled: (Boolean) -> Unit = {},
+    onTestBtPrompt: (() -> Unit)? = null,
     weatherAlertsEnabled: Boolean = true,
     onWeatherAlertsEnabled: (Boolean) -> Unit = {},
     weatherLocationGranted: Boolean = true,
@@ -197,6 +198,25 @@ internal fun SettingsScreen(
                 checked = btPromptEnabled,
                 onCheckedChange = onBtPromptEnabled,
             )
+            if (btPromptEnabled && onTestBtPrompt != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    OutlinedButton(
+                        onClick = onTestBtPrompt,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(
+                            strings.settingsBtPromptTestBtn,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
             GroupDivider()
             ToggleRow(
                 label = strings.settingsWeatherTitle,

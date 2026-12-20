@@ -30,11 +30,13 @@ import java.io.ByteArrayOutputStream
  *
  * Follows `.agents/skills/xmax-hmi-ux/SKILL.md`:
  * - Zero left-LCD gauge duplication (no speedometer or clock rendered; `svc=65` stays silent).
- * - Pure dark `#090C10` safe gutters (`x = 0..50 px` left for Yamaha ▲/▼ arrows, `y = 188..234 px`
- *   bottom for Yamaha's native `svc=3` bar), matching verified physical XMAX `DashMargins(50, 46)`.
- * - Top status strip (BT LIVE + Phone Battery %) + tall Dynamic Hero Card (Full-card confirmation
- *   takeover -> Spotify Now Playing when in Spotify Deck -> Active Google Maps TBT -> Spotify Now
- *   Playing -> Focused App Summary).
+ * - Obsidian `#090C10` canvas and safe gutters (`x = 0..50 px` left for Yamaha ▲/▼ arrows,
+ *   `y = 188..234 px` bottom for Yamaha's native `svc=3` bar), matching verified physical XMAX
+ *   `DashMargins(50, 46)` and matching the phone app's Obsidian palette without JPEG ringing halos
+ *   on the XMAX 300 transmissive TFT LCD.
+ * - Top status strip (Horizon Crest + crisp status dot & plain status + Phone Battery %) +
+ *   tall Dynamic Hero Card (Full-card confirmation takeover -> Spotify Now Playing when in Spotify
+ *   Deck -> Active Google Maps Route -> Spotify Now Playing -> Focused App Summary).
  * - Right vertical deck (1:1 mapping with physical ▲/▼ buttons):
  *   - `LAUNCHER`: 3 cards (`56 px` each, `y = 6..186`).
  *   - `SPOTIFY_DECK`: 4 compact cards (`41 px` each, `y = 6..185`, `16 px` bold labels).
@@ -45,7 +47,9 @@ object XmaxDashRenderer {
     const val DEFAULT_HEIGHT = 234
     const val SAFE_LEFT_MARGIN_PX = 50f
     const val SAFE_BOTTOM_MARGIN_PX = 46f
-    const val DEFAULT_JPEG_QUALITY = 45
+    // Static UI frames deduplicate to 1 frame / 1.5 s (SPEC-11), so q=80 over Obsidian #090C10
+    // delivers razor-sharp typography, clean 1 px borders & zero JPEG ringing (~11–13 KB, ~90 ms ACK).
+    const val DEFAULT_JPEG_QUALITY = 80
 
     private const val BASE_W = 480f
     private const val BASE_H = 234f
@@ -188,7 +192,7 @@ object XmaxDashRenderer {
         val logoRect = RectF(rect.left + 5f, logoTop, rect.left + 5f + logoSize, logoTop + logoSize)
         drawHorizonCrestLogo(canvas, logoRect)
 
-        // Center-left: BT link dot + label
+        // Center-left: crisp solid status dot + plain-language status label (no diagonal aliasing on 480x234 TFT)
         val statusColor = when {
             state.linkConnected -> COLOR_GREEN
             state.isPreview -> COLOR_CYAN
@@ -201,7 +205,7 @@ object XmaxDashRenderer {
         }
         val dotX = logoRect.right + 7f
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = statusColor }
-        canvas.drawCircle(dotX, rect.centerY(), 3.4f, dotPaint)
+        canvas.drawCircle(dotX, rect.centerY(), 3.5f, dotPaint)
 
         val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = statusColor
@@ -1118,9 +1122,9 @@ object XmaxDashRenderer {
     }
 
     /**
-     * Dedicated right-hand controls legend displayed while `LIVE_MAP` is warming up (`y = 6..186`),
-     * preventing any visual confusion with an interactive Launcher menu and surfacing the in-map
-     * Spotify + `▼▼` Back handlebar shortcuts immediately.
+     * Clean navigation-focused loading panel displayed on the right while Google Maps / Waze
+     * warms up on the VirtualDisplay (`y = 6..186`), avoiding any visual confusion with the
+     * Spotify controls deck.
      */
     private fun drawLiveMapStartingDeck(canvas: Canvas, state: XmaxDashState, strings: Strings) {
         val left = 244f
@@ -1135,11 +1139,14 @@ object XmaxDashRenderer {
         canvas.drawRoundRect(headerRect, 7f, 7f, headerBg)
         canvas.drawRoundRect(headerRect, 7f, 7f, headerBorder)
 
-        val headerDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_YAMAHA_BLUE }
-        canvas.drawCircle(headerRect.left + 12f, headerRect.centerY(), 3.4f, headerDot)
+        val appId = state.activeLiveMapApp ?: XmaxAppId.GOOGLE_MAPS
+        val accentColor = if (appId == XmaxAppId.WAZE) COLOR_CYAN else COLOR_GREEN_TEXT
+
+        val headerDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
+        canvas.drawCircle(headerRect.left + 12f, headerRect.centerY(), 3.6f, headerDot)
 
         val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_CYAN
+            color = accentColor
             textSize = 10.5f
             typeface = BOLD_SANS
             textAlign = Paint.Align.LEFT
@@ -1152,86 +1159,88 @@ object XmaxDashRenderer {
             headerPaint,
         )
 
-        val hasMedia = state.nowPlaying != null
-        val isPlaying = state.nowPlaying?.isPlaying == true
-        val tiles = listOf(
-            Triple(XmaxSpotifyAction.NEXT, "▲", COLOR_YAMAHA_BLUE),
-            Triple(XmaxSpotifyAction.TOGGLE_PLAY_PAUSE, "▼", COLOR_SPOTIFY),
-            Triple(XmaxSpotifyAction.BACK, strings.tftBackBadge, COLOR_CYAN),
+        val cardRect = RectF(left, 36f, right, BASE_H - SAFE_BOTTOM_MARGIN_PX - 2f) // 228 x 150 px
+        val cardBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_CARD }
+        val cardBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_CARD_BORDER
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        canvas.drawRoundRect(cardRect, 11f, 11f, cardBg)
+        canvas.drawRoundRect(cardRect, 11f, 11f, cardBorder)
+
+        val padX = cardRect.left + 16f
+        val maxW = cardRect.width() - 32f
+        val appLabel = if (appId == XmaxAppId.WAZE) "Waze" else "Google Maps"
+
+        val appTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_TEXT_PRIMARY
+            textSize = 18.5f
+            typeface = BOLD_SANS
+            textAlign = Paint.Align.LEFT
+        }
+        canvas.drawText(ellipsize(appLabel, appTitlePaint, maxW), padX, cardRect.top + 34f, appTitlePaint)
+
+        val waitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_SUBTITLE_FOCUSED
+            textSize = 12.5f
+            typeface = REGULAR_SANS
+            textAlign = Paint.Align.LEFT
+        }
+        canvas.drawText(ellipsize(strings.tftLiveMapLoadingWait, waitPaint, maxW), padX, cardRect.top + 55f, waitPaint)
+
+        // Clean OEM progress track
+        val trackRect = RectF(padX, cardRect.top + 68f, cardRect.right - 16f, cardRect.top + 74f)
+        val trackBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_SURFACE_ELEVATED }
+        val trackFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_YAMAHA_BLUE }
+        canvas.drawRoundRect(trackRect, 3f, 3f, trackBg)
+        canvas.drawRoundRect(
+            RectF(trackRect.left, trackRect.top, trackRect.left + trackRect.width() * 0.58f, trackRect.bottom),
+            3f,
+            3f,
+            trackFill,
         )
-        val tileHeight = 46f
-        val gap = 6f
-        val startTop = 36f // 36..82, 88..134, 140..186 (bottom 46 px safe zone strictly clear)
 
-        tiles.forEachIndexed { index, (action, keyBadge, accentColor) ->
-            val top = startTop + index * (tileHeight + gap)
-            val rect = RectF(left, top, right, top + tileHeight)
-            val isBack = action == XmaxSpotifyAction.BACK
-            val active = isBack || hasMedia
-
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = when {
-                    isBack -> COLOR_CARD_FOCUSED
-                    active -> COLOR_CARD
-                    else -> COLOR_CARD
-                }
-            }
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = when {
-                    isBack -> COLOR_CYAN
-                    active -> accentColor
-                    else -> COLOR_CARD_BORDER
-                }
-                style = Paint.Style.STROKE
-                strokeWidth = if (isBack) 1.8f else if (active) 1.4f else 1f
-            }
-            canvas.drawRoundRect(rect, 9f, 9f, bgPaint)
-            canvas.drawRoundRect(rect, 9f, 9f, borderPaint)
-
-            val badgeW = if (keyBadge.length > 1) 36f else 30f
-            val badgeRect = RectF(rect.left + 9f, rect.centerY() - 13f, rect.left + 9f + badgeW, rect.centerY() + 13f)
-            val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (active) (if (isBack) COLOR_SURFACE_ELEVATED else accentColor) else COLOR_SURFACE_ELEVATED
-            }
-            canvas.drawRoundRect(badgeRect, 6f, 6f, badgeBg)
-
-            val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = when {
-                    !active -> COLOR_TEXT_DIM
-                    isBack -> COLOR_CYAN
-                    else -> COLOR_BG
-                }
-                textSize = if (keyBadge.length > 1) 11f else 14f
-                typeface = BOLD_SANS
-                textAlign = Paint.Align.CENTER
-            }
-            val badgeBase = badgeRect.centerY() - (badgeTextPaint.ascent() + badgeTextPaint.descent()) / 2f
-            canvas.drawText(keyBadge, badgeRect.centerX(), badgeBase, badgeTextPaint)
-
-            val iconLeft = badgeRect.right + 9f
-            val iconRect = RectF(iconLeft, rect.centerY() - 10f, iconLeft + 20f, rect.centerY() + 10f)
-            drawSpotifyActionIcon(canvas, action, isPlaying, iconRect, focused = active)
-
-            val label = when (action) {
-                XmaxSpotifyAction.NEXT -> strings.spotifyNextTrack
-                XmaxSpotifyAction.TOGGLE_PLAY_PAUSE -> when {
-                    !hasMedia -> strings.spotifyPlayPause
-                    isPlaying -> strings.spotifyPause
-                    else -> strings.spotifyPlay
-                }
-                XmaxSpotifyAction.PREVIOUS -> strings.spotifyPrevTrack
-                XmaxSpotifyAction.BACK -> strings.spotifyBackToMenu
-            }
-            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (active) COLOR_TEXT_PRIMARY else COLOR_TEXT_DIM
-                textSize = 15f
-                typeface = BOLD_SANS
+        // Subtle single-line music hint only when Spotify/media is active (no Spotify deck tiles!)
+        if (state.nowPlaying != null) {
+            val mediaHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = COLOR_TEXT_MUTED
+                textSize = 11f
+                typeface = REGULAR_SANS
                 textAlign = Paint.Align.LEFT
             }
-            val textLeft = iconRect.right + 9f
-            val labelBase = rect.centerY() - (labelPaint.ascent() + labelPaint.descent()) / 2f
-            canvas.drawText(ellipsize(label, labelPaint, rect.right - textLeft - 9f), textLeft, labelBase, labelPaint)
+            canvas.drawText(
+                ellipsize(strings.tftLiveMapMediaShortcuts, mediaHintPaint, maxW),
+                padX,
+                cardRect.bottom - 48f,
+                mediaHintPaint,
+            )
         }
+
+        // Clear exit pill at bottom of loading panel
+        val backPill = RectF(padX, cardRect.bottom - 36f, cardRect.right - 16f, cardRect.bottom - 12f)
+        val backBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_CARD_FOCUSED }
+        val backBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_CYAN
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f
+        }
+        canvas.drawRoundRect(backPill, 7f, 7f, backBg)
+        canvas.drawRoundRect(backPill, 7f, 7f, backBorder)
+
+        val backTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_CYAN
+            textSize = 12f
+            typeface = BOLD_SANS
+            textAlign = Paint.Align.CENTER
+        }
+        val backBase = backPill.centerY() - (backTextPaint.ascent() + backTextPaint.descent()) / 2f
+        canvas.drawText(
+            ellipsize("${strings.tftBackBadge}  ${strings.spotifyBackToMenu}", backTextPaint, backPill.width() - 12f),
+            backPill.centerX(),
+            backBase,
+            backTextPaint,
+        )
     }
 
     /**
@@ -1491,26 +1500,30 @@ object XmaxDashRenderer {
             val pillBase = pillRect.centerY() - (pillTextPaint.ascent() + pillTextPaint.descent()) / 2f
             canvas.drawText(pillLabel, pillRect.centerX(), pillBase, pillTextPaint)
         } else {
-            val statusText = when {
+            // Only render right-side badges on unfocused cards for active/exceptional states
+            // (eliminates repetitive "PRONTO"/"READY" noise so the focused ▲ OPEN pill pops).
+            val statusText: String? = when {
                 !item.installed -> strings.tftNoApp
                 isWarmLiveMap -> strings.tftLiveBadge
                 isMapsNavigating -> strings.tftNavBadge
                 isSpotifyPlaying -> strings.tftPlayBadge
-                else -> strings.tftReady
+                else -> null
             }
-            val statusColor = when {
-                !item.installed -> COLOR_TEXT_DIM
-                isWarmLiveMap -> COLOR_GREEN_TEXT
-                isMapsNavigating -> COLOR_CYAN
-                else -> COLOR_GREEN_TEXT
+            if (statusText != null) {
+                val statusColor = when {
+                    !item.installed -> COLOR_TEXT_DIM
+                    isWarmLiveMap -> COLOR_GREEN_TEXT
+                    isMapsNavigating -> COLOR_CYAN
+                    else -> COLOR_GREEN_TEXT
+                }
+                val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = statusColor
+                    textSize = 10f
+                    typeface = BOLD_SANS
+                    textAlign = Paint.Align.RIGHT
+                }
+                canvas.drawText(statusText, rect.right - 10f, rect.top + 24f, statusPaint)
             }
-            val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = statusColor
-                textSize = 10f
-                typeface = BOLD_SANS
-                textAlign = Paint.Align.RIGHT
-            }
-            canvas.drawText(statusText, rect.right - 10f, rect.top + 24f, statusPaint)
         }
     }
 

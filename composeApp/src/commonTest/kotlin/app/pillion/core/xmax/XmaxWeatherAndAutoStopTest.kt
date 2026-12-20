@@ -37,6 +37,18 @@ class XmaxWeatherAndAutoStopTest {
     }
 
     @Test
+    fun btPromptDebounceSuppressesMultiProfileBurstsWithin30Seconds() {
+        assertFalse(XmaxAutoStopPolicy.shouldSuppressBtPrompt(nowMs = 100_000L, lastPromptAtMs = 0L))
+        assertTrue(XmaxAutoStopPolicy.shouldSuppressBtPrompt(nowMs = 100_000L, lastPromptAtMs = 100_000L))
+        assertTrue(XmaxAutoStopPolicy.shouldSuppressBtPrompt(nowMs = 102_500L, lastPromptAtMs = 100_000L))
+        assertTrue(XmaxAutoStopPolicy.shouldSuppressBtPrompt(nowMs = 129_999L, lastPromptAtMs = 100_000L))
+        assertFalse(XmaxAutoStopPolicy.shouldSuppressBtPrompt(nowMs = 130_000L, lastPromptAtMs = 100_000L))
+        assertFalse(XmaxAutoStopPolicy.shouldSuppressBtPrompt(nowMs = 160_000L, lastPromptAtMs = 100_000L))
+        // Defensive: clock moving backwards never permanently suppresses
+        assertFalse(XmaxAutoStopPolicy.shouldSuppressBtPrompt(nowMs = 95_000L, lastPromptAtMs = 100_000L))
+    }
+
+    @Test
     fun projectPointAheadIsAccurateTo15Km() {
         val origin = XmaxGeoPoint(-23.5505, -46.6333) // São Paulo
         for (bearing in listOf(0.0, 45.0, 90.0, 180.0, 235.0)) {

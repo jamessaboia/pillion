@@ -23,6 +23,9 @@ object XmaxAutoStopPolicy {
     /** Slow reconnect phase (> 10 min until auto-stop): minimal battery draw. */
     const val SLOW_RECONNECT_DELAY_MS = 10_000L
 
+    /** Minimum gap between 1-tap BT prompt notifications to ignore Yamaha multi-profile bursts. */
+    const val BT_PROMPT_DEBOUNCE_MS = 30_000L
+
     /** Snaps any persisted value to a supported timeout option. */
     fun sanitizeTimeoutMinutes(minutes: Int): Int =
         if (minutes in VALID_TIMEOUT_OPTIONS_MINUTES) minutes else DEFAULT_TIMEOUT_MINUTES
@@ -44,5 +47,20 @@ object XmaxAutoStopPolicy {
         val safeMinutes = sanitizeTimeoutMinutes(timeoutMinutes)
         if (safeMinutes <= 0) return false
         return disconnectedMs >= safeMinutes.toLong() * 60_000L
+    }
+
+    /**
+     * Returns true when a newly arrived `ACTION_ACL_CONNECTED` broadcast falls inside the
+     * [windowMs] debounce window after [lastPromptAtMs], suppressing duplicate vibration bursts
+     * while Yamaha's Bluetooth profiles finish connecting.
+     */
+    fun shouldSuppressBtPrompt(
+        nowMs: Long,
+        lastPromptAtMs: Long,
+        windowMs: Long = BT_PROMPT_DEBOUNCE_MS,
+    ): Boolean {
+        if (lastPromptAtMs <= 0L || windowMs <= 0L) return false
+        val elapsed = nowMs - lastPromptAtMs
+        return elapsed in 0L until windowMs
     }
 }

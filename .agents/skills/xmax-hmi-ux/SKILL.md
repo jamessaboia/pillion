@@ -17,18 +17,19 @@ Applies to every screen rendered for the Yamaha XMAX 300 right-hand TFT (`480x23
 
 ## 2. Canvas Geometry & Safe Zones (`480x234`)
 - Design on a `480x234` virtual coordinate space and scale proportionally to negotiated `width x height`.
-- Keep `x = 0..50 px` (left **`50 px`**) as a pure dark gutter (`#090C10`) so the Yamaha cluster's native left-edge **▲ / ▼** overlay icons never obscure UI elements or card borders (verified physically on XMAX 300; `30 px` allowed arrows to overlap left card borders).
-- Keep `y = 188..234 px` (bottom **`46 px`**) as a pure dark safe zone (`#090C10`) because the Yamaha XMAX 300 CCU permanently draws its native **`CUR_ROAD_NAME_UPDATE (svc=3)`** bar (*"Estrada"*) over the bottom of the `480x234` canvas. Keep all rendered UI inside **`y <= 186 px`**.
+- Keep `x = 0..50 px` (left **`50 px`**) as an Obsidian dark gutter (`#090C10`) so the Yamaha cluster's native left-edge **▲ / ▼** overlay icons never obscure UI elements or card borders without introducing JPEG `#000000` border halos on the transmissive TFT (verified physically on XMAX 300; `30 px` allowed arrows to overlap left card borders).
+- Keep `y = 188..234 px` (bottom **`46 px`**) as an Obsidian dark safe zone (`#090C10`) because the Yamaha XMAX 300 CCU permanently draws its native **`CUR_ROAD_NAME_UPDATE (svc=3)`** bar (*"Estrada"*) over the bottom of the `480x234` canvas. Keep all rendered UI inside **`y <= 186 px`**.
 - Preserve **1:1 vertical natural mapping** with the physical handlebar arrows: stack navigable lists vertically so **Up (`51`)** moves focus physically up and **Down (`52`)** moves focus physically down.
 
 ## 3. Glanceability & Unmistakable Feedback (Gloves + Sunlight)
-- Target **≤ 0.5 s glance comprehension** at arm's length: use high-contrast dark surfaces (`#090C10` / `#0F141D`), bold typography (`≥ 16 px` primary labels, `≥ 20 px` hero readouts), and bright Yamaha-blue (`#2997FF`) active focus indicators.
+- Target **≤ 0.5 s glance comprehension** at arm's length: use Obsidian `#090C10` base canvas with high-contrast dark elevated cards (`#0F141D` / `#102A47`), subtle `1 px` `#1E293B` borders, bold typography (`≥ 16 px` primary labels, `≥ 20 px` hero readouts), solid status dots (avoiding thin diagonal glyphs that alias at `480×234`), and bright Yamaha-blue (`#2997FF`) active focus indicators.
 - Render confirmations, errors, and mode changes as a **prominent hero panel or full-card state change** (high-contrast green/amber fill), never a slim footer strip (`22 px` banners go unnoticed on the 4.2" TFT).
 - Account for physical controls: only **Up (`51`)** and **Down (`52`)** arrive without leaving the canvas; **Select** opens Yamaha's native menu (`svc=56`), returning semantic commands (`49`, `53`, `54`) on confirmation.
 
 ## 4. Bluetooth RFCOMM JPEG Budget
-- Target **≤ 5–6 KB/frame** to sustain **13–15 FPS** over RFCOMM (`31–70 ms` ACK; `9–10 KB` drops to `9–10 FPS`).
-- Prefer flat dark fills, simple vector geometry, minimal 1 px borders, and JPEG quality **40–45**.
+- **Static deduplicated UI (`XmaxDashRenderer`):** sends 1 frame / `1.5 s` (`staticFrameKeepaliveMs = 1500L`), so JPEG quality **`80`** over `#090C10` (`~11–13 KB/frame`, `~90 ms` ACK) delivers razor-sharp typography, smooth card edges, and zero JPEG ringing artifacts with zero CCU flicker.
+- **Continuous Live Map (`DashServer`, 5 fps + 65 ms post-ACK gap):** target `≤ 14 KB/frame` at quality `48` (`Scale22` `1056×528 @ 160 dpi`).
+- Prefer flat dark fills (`#090C10` / `#0F141D`), subtle `1 px` `#1E293B` borders, and simple solid shapes.
 - Verify exact byte size in the WYSIWYG `XmaxPreviewScreen` badge before field testing on the bike.
 
 ## 5. HMI Review Gate (Completion Criterion)
@@ -37,4 +38,4 @@ Before approving a UI mini-spec or finishing a renderer change, verify every ite
 2. All readable content and card borders start at `x >= 52 px` (clear of the `50 px` ▲/▼ gutter) and end at `y <= 186 px` (clear of the `46 px` bottom `"Estrada"` overlay bar).
 3. Navigation direction matches physical ▲/▼ arrows vertically.
 4. Confirmations and state transitions are unmistakable at riding distance.
-5. Encoded `480x234` JPEG stays within the **≤ 5–6 KB** target (or any intentional tradeoff is stated).
+5. Encoded `480x234` JPEG stays crisp and within `≤ 14 KB` for deduplicated static UI (verified in `XmaxPreviewScreen`).

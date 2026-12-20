@@ -1,5 +1,6 @@
 package app.pillion.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -35,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +57,7 @@ import app.pillion.core.MirrorState
 import app.pillion.core.i18n.AppStrings
 import app.pillion.core.i18n.Strings
 import app.pillion.core.xmax.XmaxAppId
+import app.pillion.core.xmax.XmaxAutoStopPolicy
 import app.pillion.core.xmax.XmaxDashState
 import app.pillion.core.xmax.XmaxDeckMode
 
@@ -71,12 +76,15 @@ internal fun HomeScreen(
     onOpenDashSetup: (() -> Unit)? = null,
     dashReady: Boolean = false,
     dashRuntimeReady: Boolean = true,
+    autoStopMinutes: Int = XmaxAutoStopPolicy.DEFAULT_TIMEOUT_MINUTES,
     channelBusyHint: Boolean = false,
     streetCrossInstalled: Boolean = false,
     onOpenBusyChannelSettings: (() -> Unit)? = null,
 ) {
     val strings = AppStrings.current()
     var showRestrictedAccessDialog by remember { mutableStateOf(false) }
+    val allChecklistReady = xmaxMediaAccessGranted &&
+        (onOpenDashSetup == null || (dashReady && dashRuntimeReady))
     val cockpitActive = castMode == CastMode.XMAX_DASH ||
         state is MirrorState.Connecting ||
         state is MirrorState.Streaming
@@ -118,8 +126,8 @@ internal fun HomeScreen(
                         },
                         onSetupLiveMap = onOpenDashSetup,
                     )
-                    Spacer(Modifier.height(16.dp))
-                    ConnectGuide(strings)
+                    Spacer(Modifier.height(14.dp))
+                    ConnectGuide(strings = strings, collapseByDefault = allChecklistReady)
                 }
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -127,6 +135,7 @@ internal fun HomeScreen(
                         state = state,
                         liveDashState = liveDashState,
                         strings = strings,
+                        autoStopMinutes = autoStopMinutes,
                         channelBusyHint = channelBusyHint,
                         streetCrossInstalled = streetCrossInstalled,
                         onOpenBusyChannelSettings = onOpenBusyChannelSettings,
@@ -405,6 +414,7 @@ private fun StatusDisplay(
     state: MirrorState,
     liveDashState: XmaxDashState?,
     strings: Strings,
+    autoStopMinutes: Int,
     channelBusyHint: Boolean,
     streetCrossInstalled: Boolean,
     onOpenBusyChannelSettings: (() -> Unit)?,
@@ -422,7 +432,25 @@ private fun StatusDisplay(
                     modifier = Modifier.size(36.dp),
                 )
                 Spacer(Modifier.height(16.dp))
-                Text(strings.homeConnecting, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    strings.homeConnecting,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(6.dp))
+                val autoStopHint = if (autoStopMinutes > 0) {
+                    "${strings.homeConnectingAutoStopPrefix}$autoStopMinutes${strings.homeConnectingAutoStopSuffix}"
+                } else {
+                    strings.homeConnectingAutoStopOff
+                }
+                Text(
+                    autoStopHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
                 if (channelBusyHint) {
                     Spacer(Modifier.height(18.dp))
                     Surface(
@@ -628,27 +656,60 @@ private fun StatusDot(color: Color) {
 }
 
 @Composable
-private fun ConnectGuide(strings: Strings) {
+private fun ConnectGuide(strings: Strings, collapseByDefault: Boolean) {
     val steps = listOf(
         strings.homeGuideStep1,
         strings.homeGuideStep2,
         strings.homeGuideStep3,
+        strings.homeGuideStep4,
     )
+    var expanded by remember { mutableStateOf(!collapseByDefault) }
+    LaunchedEffect(collapseByDefault) {
+        expanded = !collapseByDefault
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(15.dp)) {
-            Text(
-                strings.homeBeforeYouRide,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(8.dp))
-            steps.forEachIndexed { index, step -> StepRow(index + 1, step) }
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 15.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        strings.homeBeforeYouRide,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (!expanded) {
+                        Text(
+                            strings.homeGuideExpandHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(Modifier.padding(start = 15.dp, end = 15.dp, bottom = 14.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(8.dp))
+                    steps.forEachIndexed { index, step -> StepRow(index + 1, step) }
+                }
+            }
         }
     }
 }

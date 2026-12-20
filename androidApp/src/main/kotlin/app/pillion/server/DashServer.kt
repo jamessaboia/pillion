@@ -99,6 +99,8 @@ object DashServer {
         FLAG_OWN_FOCUS or FLAG_DEVICE_DISPLAY_GROUP
 
     private const val MIN_INTERVAL_MS = 50L // cap capture/encode to ~20fps; the app paces sends
+    private const val COLD_START_POLL_ATTEMPTS = 8
+    private const val COLD_START_POLL_MS = 150L
 
     private var virtualWidth = 480
     private var virtualHeight = 240
@@ -213,7 +215,10 @@ object DashServer {
             )
             powerHandler = Handler(HandlerThread("pillion-power").apply { start() }.looper)
             displayManager?.registerDisplayListener(dashDisplayListener, Handler(Looper.getMainLooper()))
-            sleepDashGroup("idle at start")
+            // Do NOT call sleepDashGroup("idle at start") here: on Android 16 / Samsung One UI,
+            // goToSleepWithDisplayId() briefly blanks phone Display 0 when tapping "Start Cockpit"
+            // and leaves the VirtualDisplay asleep before SIZE/PROMOTE. Keep it naturally idle
+            // without a wake lock until PROMOTE arrives.
 
             // The display starts empty (idle, no encoding). The app sends PROMOTE on screen-off and
             // DEMOTE on unlock over the socket. An optional arg promotes immediately (dev/testing).
@@ -611,12 +616,46 @@ object DashServer {
                     "landedDisplay=${landed?.displayId}, wm=${landed?.windowingMode}, bounds=${landed?.bounds})",
             )
         } else {
-            exec(
+            val startRc = exec(
                 "am", "start", "--display", target.toString(),
                 "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
                 "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", component,
             )
-            Log.i(TAG, "relocate: launched $component on display $target (was not running)")
+            // On Android 16 / One UI, cold-starting Google Maps or Waze via `am start --display`
+            // can occasionally land on Display 0 (via a trampoline/singleTask launch) or start in a
+            // non-fullscreen windowing mode. Poll briefly for the new task and relocate/fullscreen it
+            // onto the target VirtualDisplay if needed.
+            var launched: TaskWindowInfo? = null
+            if (target > Display.DEFAULT_DISPLAY) {
+                repeat(COLD_START_POLL_ATTEMPTS) {
+                    runCatching { Thread.sleep(COLD_START_POLL_MS) }
+                    launched = runCatching { taskInfoForPackage(pkg) }.getOrNull()
+                    if (launched != null) return@repeat
+                }
+                if (launched == null) {
+                    // Fallback: launch via launcher intent for the package in case activity alias changed.
+                    exec("monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1")
+                    repeat(COLD_START_POLL_ATTEMPTS) {
+                        runCatching { Thread.sleep(COLD_START_POLL_MS) }
+                        launched = runCatching { taskInfoForPackage(pkg) }.getOrNull()
+                        if (launched != null) return@repeat
+                    }
+                }
+                val task = launched
+                if (task != null) {
+                    if (task.displayId != target) {
+                        val moveRc = exec("am", "display", "move-stack", task.taskId.toString(), target.toString())
+                        Log.i(TAG, "relocate: cold-start task ${task.taskId} ($pkg) landed on display ${task.displayId} -> moved to $target (rc=$moveRc)")
+                    }
+                    val settled = runCatching { taskInfoForPackage(pkg) }.getOrNull() ?: task
+                    enforceFullscreenOnVirtualDisplay(settled.taskId, component, target, settled)
+                }
+            }
+            Log.i(
+                TAG,
+                "relocate: cold-started $component on display $target (rc=$startRc, " +
+                    "landedTask=${launched?.taskId}, landedDisplay=${launched?.displayId})",
+            )
         }
     }
 
@@ -1334,8 +1373,16 @@ object DashServer {
      *  is enough; the app sends QUIT over loopback when the session ends (the helper is detached and
      *  would otherwise outlive the app). */
     private fun shutdown() {
-        Log.i(TAG, "shutdown requested; releasing display and exiting")
-        runCatching { demoteApp() }
+        Log.i(TAG, "shutdown requested; releasing display and exiting (capturing=$capturing, lastComponent=$lastComponent)")
+        if (capturing || lastComponent != null) {
+            runCatching { demoteApp() }
+        } else {
+            // Nothing was promoted: exit cleanly without calling wakePhoneViaKeyEvent() or
+            // sleepDashGroup(), which otherwise briefly blanks Display 0 on Android 16 / One UI.
+            stopPanelOffRetries()
+            stopHeartbeat()
+            releaseDashWakeLock()
+        }
         System.exit(0)
     }
 

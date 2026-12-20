@@ -73,6 +73,7 @@ fun App(
     onOpenBusyChannelSettings: (() -> Unit)? = null,
     weatherLocationGranted: StateFlow<Boolean> = MutableStateFlow(true),
     onRequestLocationPermission: (() -> Unit)? = null,
+    onTestBtPrompt: (() -> Unit)? = null,
     onShareLogs: (() -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") wifiLink: WifiLink? = null,
 ) {
@@ -228,6 +229,7 @@ fun App(
                     btPromptEnabled = enabled
                     settingsStore?.setBtPromptEnabled(enabled)
                 },
+                onTestBtPrompt = onTestBtPrompt,
                 weatherAlertsEnabled = weatherAlertsEnabled,
                 onWeatherAlertsEnabled = { enabled ->
                     weatherAlertsEnabled = enabled
@@ -270,6 +272,7 @@ fun App(
                 },
                 dashReady = dashEnabled,
                 dashRuntimeReady = effectiveDashRuntimeReady,
+                autoStopMinutes = autoStopMinutes,
                 channelBusyHint = busyHint,
                 streetCrossInstalled = streetCrossInstalled,
                 onOpenBusyChannelSettings = onOpenBusyChannelSettings,

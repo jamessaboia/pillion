@@ -27,6 +27,7 @@ import app.pillion.android.DiagnosticLogs
 import app.pillion.android.GitHubUpdateChecker
 import app.pillion.android.SdlMirrorController
 import app.pillion.android.XmaxBatteryMonitor
+import app.pillion.android.XmaxBluetoothPromptReceiver
 import app.pillion.android.XmaxDashRenderer
 import app.pillion.android.XmaxInstalledAppsResolver
 import app.pillion.android.XmaxMediaNotificationListener
@@ -125,6 +126,10 @@ class MainActivity : ComponentActivity() {
         if (granted) action?.invoke()
     }
 
+    private val startupPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         registerBuiltInHeadUnits()
@@ -194,10 +199,12 @@ class MainActivity : ComponentActivity() {
                 onOpenBusyChannelSettings = { openBusyChannelAppSettings(streetCrossInstalled) },
                 weatherLocationGranted = weatherLocationGranted,
                 onRequestLocationPermission = ::requestWeatherLocationPermission,
+                onTestBtPrompt = ::testBtPromptNotification,
                 onShareLogs = { DiagnosticLogs.share(this) },
                 wifiLink = wifiLink,
             )
         }
+        requestStartupPermissionsIfNeeded()
         maybeAutoStartFromPrompt(intent)
     }
 
@@ -220,6 +227,22 @@ class MainActivity : ComponentActivity() {
             dashMarginColor = settingsStore.dashMarginColor(),
         )
         startXmaxDash(settings)
+    }
+
+    private fun requestStartupPermissionsIfNeeded() {
+        val missing = requiredPermissions().filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            startupPermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun testBtPromptNotification() {
+        if (XmaxBluetoothPromptReceiver.showTestPrompt(this)) return
+        requestNotificationPermission {
+            XmaxBluetoothPromptReceiver.showTestPrompt(this)
+        }
     }
 
     private fun hasWeatherLocationPermission(): Boolean =

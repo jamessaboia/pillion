@@ -68,7 +68,7 @@ data class XmaxPreviewFrame(
     val jpegBytes: Int,
 )
 
-private const val JPEG_BUDGET_BYTES = 6 * 1024
+private const val JPEG_BUDGET_BYTES = 14 * 1024
 
 @Composable
 internal fun XmaxPreviewScreen(
@@ -129,7 +129,7 @@ internal fun XmaxPreviewScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    "480×234 JPEG · $kbText/frame · ${if (withinBudget) "≤ 6 KB OK" else "> 6 KB"}",
+                    "480×234 JPEG · $kbText/frame · ${if (withinBudget) "≤ 14 KB OK" else "> 14 KB"}",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = budgetColor,
@@ -140,7 +140,7 @@ internal fun XmaxPreviewScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // WYSIWYG 480x234 TFT Bezel
+        // WYSIWYG 480x234 Obsidian Bezel
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = Color(0xFF05070A),

@@ -49,6 +49,7 @@
     <!-- Dedicated-dash mode streams to the Bluetooth dash with no MediaProjection. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- libadb's manifest has no targetSdk, so the merger implies these legacy permissions.
          Nothing here uses them, and READ_PHONE_STATE would need a Play data-safety declaration. -->

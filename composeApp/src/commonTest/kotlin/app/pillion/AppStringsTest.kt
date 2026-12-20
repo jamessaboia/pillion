@@ -102,4 +102,69 @@ class AppStringsTest {
             assertEquals("Required Notice: Copyright 2026 the Pillion authors", s.licenseDialogRequiredNotice)
         }
     }
+
+    @Test
+    fun plainLanguageAuditRemovesDevJargonWhilePreservingCockpitAndOpenMeteoCredit() {
+        assertNotEquals(StringsEn.homeConnectingAutoStopPrefix, StringsPtBr.homeConnectingAutoStopPrefix)
+        assertNotEquals(StringsEn.homeConnectingAutoStopOff, StringsPtBr.homeConnectingAutoStopOff)
+        assertNotEquals(StringsEn.homeGuideExpandHint, StringsPtBr.homeGuideExpandHint)
+        assertNotEquals(StringsEn.tftBtLive, StringsPtBr.tftBtLive)
+        assertNotEquals(StringsEn.settingsBtPromptTestBtn, StringsPtBr.settingsBtPromptTestBtn)
+        assertNotEquals(StringsEn.tftLiveMapLoadingWait, StringsPtBr.tftLiveMapLoadingWait)
+        assertNotEquals(StringsEn.tftLiveMapMediaShortcuts, StringsPtBr.tftLiveMapMediaShortcuts)
+
+        val bannedJargon = listOf("WakeLock", "TFT", "TBT", "Open-Meteo", "logcat")
+        listOf(StringsEn, StringsPtBr).forEach { s ->
+            // Cockpit label preserved & Open-Meteo CC BY 4.0 attribution kept in About/Licenses
+            assertEquals("Cockpit", s.homeCockpitLabel)
+            assertTrue(s.licenseDialogThirdPartyBody.contains("Open-Meteo.com (CC BY 4.0)"))
+            assertFalse(s.tftBtLive.contains("BT", ignoreCase = true))
+            assertFalse(s.tftBtWait.contains("BT", ignoreCase = true))
+
+            val riderFacingStrings = listOf(
+                s.tftBtLive,
+                s.tftBtWait,
+                s.tftMapsTbt,
+                s.homeConnecting,
+                s.homeConnectingAutoStopPrefix,
+                s.homeConnectingAutoStopSuffix,
+                s.homeConnectingAutoStopOff,
+                s.homeGuideExpandHint,
+                s.homeGuideStep1,
+                s.homeGuideStep2,
+                s.homeGuideStep3,
+                s.homeGuideStep4,
+                s.homePreviewButton,
+                s.homeLiveViewButton,
+                s.homeConnectedScreenLabel,
+                s.xmaxNotifTitle,
+                s.xmaxNotifGrantedSub,
+                s.xmaxNotifMissingSub,
+                s.xmaxLiveMapTitle,
+                s.xmaxLiveMapMissingSub,
+                s.dashOnboardStep0Sub,
+                s.settingsLiveMapSub,
+                s.settingsAutoStopTitle,
+                s.settingsAutoStopSub,
+                s.settingsBtPromptTitle,
+                s.settingsBtPromptSub,
+                s.settingsWeatherTitle,
+                s.settingsWeatherSub,
+                s.settingsShareLogsSub,
+                s.previewTbtLabel,
+                s.previewBatterySpeedLabel,
+                s.previewSilentSpeedSuffix,
+                s.previewWeatherLabel,
+            )
+            riderFacingStrings.forEach { copy ->
+                assertTrue(copy.isNotBlank())
+                bannedJargon.forEach { jargon ->
+                    assertFalse(
+                        copy.contains(jargon, ignoreCase = true),
+                        "Unexpected jargon '$jargon' in rider-facing copy: $copy",
+                    )
+                }
+            }
+        }
+    }
 }

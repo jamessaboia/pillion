@@ -14,8 +14,8 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
     private val prefs = context.getSharedPreferences("pillion.settings", Context.MODE_PRIVATE)
 
     override fun themeMode(): ThemeMode =
-        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, null) ?: ThemeMode.SYSTEM.name) }
-            .getOrDefault(ThemeMode.SYSTEM)
+        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, null) ?: ThemeMode.DARK.name) }
+            .getOrDefault(ThemeMode.DARK)
 
     override fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME, mode.name).apply()
