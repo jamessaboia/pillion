@@ -32,8 +32,10 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import app.pillion.core.xmax.XmaxAutoStopPolicy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +63,14 @@ internal fun SettingsScreen(
     dashEnabled: Boolean = false,
     onSetUpDash: () -> Unit = {},
     onDisableDash: () -> Unit = {},
+    autoStopMinutes: Int = XmaxAutoStopPolicy.DEFAULT_TIMEOUT_MINUTES,
+    onAutoStopMinutes: (Int) -> Unit = {},
+    btPromptEnabled: Boolean = true,
+    onBtPromptEnabled: (Boolean) -> Unit = {},
+    weatherAlertsEnabled: Boolean = true,
+    onWeatherAlertsEnabled: (Boolean) -> Unit = {},
+    weatherLocationGranted: Boolean = true,
+    onRequestLocationPermission: (() -> Unit)? = null,
     onShareLogs: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
@@ -150,6 +160,75 @@ internal fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 6.dp, top = 8.dp, end = 6.dp),
             )
+        }
+
+        Spacer(Modifier.height(22.dp))
+        SectionHeader(strings.settingsTouringSection)
+        SettingsGroup {
+            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Text(
+                    strings.settingsAutoStopTitle,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    strings.settingsAutoStopSub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    val options = XmaxAutoStopPolicy.VALID_TIMEOUT_OPTIONS_MINUTES
+                    options.forEachIndexed { index, mins ->
+                        SegmentedButton(
+                            selected = autoStopMinutes == mins,
+                            onClick = { onAutoStopMinutes(mins) },
+                            shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                        ) {
+                            Text(if (mins == 0) strings.settingsAutoStopOff else "${mins}m")
+                        }
+                    }
+                }
+            }
+            GroupDivider()
+            ToggleRow(
+                label = strings.settingsBtPromptTitle,
+                subtitle = strings.settingsBtPromptSub,
+                checked = btPromptEnabled,
+                onCheckedChange = onBtPromptEnabled,
+            )
+            GroupDivider()
+            ToggleRow(
+                label = strings.settingsWeatherTitle,
+                subtitle = strings.settingsWeatherSub,
+                checked = weatherAlertsEnabled,
+                onCheckedChange = onWeatherAlertsEnabled,
+            )
+            if (weatherAlertsEnabled && !weatherLocationGranted && onRequestLocationPermission != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onRequestLocationPermission)
+                        .padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        strings.settingsWeatherLocHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFF59E0B),
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        strings.xmaxActionEnable,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
 
         if (onShareLogs != null) {
@@ -351,5 +430,33 @@ private fun ActionRow(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
         )
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    label: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

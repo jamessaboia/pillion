@@ -40,6 +40,7 @@ class MirrorEngine(
     private val deduplicateStaticFrames: Boolean = false,
     private val staticFrameKeepaliveMs: Long = 0L,
     private val minInterFrameGapMs: Long = 0L,
+    private val reconnectDelayProvider: (disconnectedMs: Long) -> Long = { RECONNECT_DELAY_MS },
 ) {
     private val _state = MutableStateFlow<MirrorState>(MirrorState.Idle)
     val state: StateFlow<MirrorState> = _state.asStateFlow()
@@ -73,6 +74,7 @@ class MirrorEngine(
                 var connectedOnce = false
                 var initialFailures = 0
                 var consecutiveFastRejects = 0
+                var disconnectedSinceMs = nowMs()
                 while (running) {
                     var openingTransport = false
                     var connectStartedAt = 0L
@@ -99,6 +101,7 @@ class MirrorEngine(
                             Logger.d("session: CCU connected after $initialFailures initial failure(s)")
                         }
                         connectedOnce = true
+                        disconnectedSinceMs = 0L
                         seq = 1 // fresh sequence per (re)connect, matching a new session
                         Logger.d("session: streaming")
                         streamLoop(reader)
@@ -107,8 +110,12 @@ class MirrorEngine(
                         if (!connectedOnce && !retryInitialConnection) {
                             throw t // normal mirror: first failure remains fatal
                         }
+                        val now = nowMs()
+                        if (disconnectedSinceMs == 0L) disconnectedSinceMs = now
+                        val disconnectedMs = (now - disconnectedSinceMs).coerceAtLeast(0L)
+                        val delayMs = reconnectDelayProvider(disconnectedMs).coerceAtLeast(100L)
                         if (openingTransport) {
-                            val elapsedMs = nowMs() - connectStartedAt
+                            val elapsedMs = now - connectStartedAt
                             if (elapsedMs < FAST_REJECT_THRESHOLD_MS) {
                                 consecutiveFastRejects++
                                 if (consecutiveFastRejects >= FAST_REJECT_HINT_COUNT && !_channelBusyHint.value) {
@@ -127,14 +134,14 @@ class MirrorEngine(
                             // An unpowered bike is expected in VD mode. Log the transition once,
                             // then only occasional milestones rather than every failed dial.
                             if (initialFailures == 1 || initialFailures % 10 == 0) {
-                                Logger.d("session: waiting for CCU (initial attempt $initialFailures failed: ${t::class.simpleName})")
+                                Logger.d("session: waiting for CCU (initial attempt $initialFailures failed: ${t::class.simpleName}; next in ${delayMs}ms)")
                             }
                         } else {
-                            Logger.e("session dropped; reconnecting in ${RECONNECT_DELAY_MS}ms", t)
+                            Logger.e("session dropped; reconnecting in ${delayMs}ms", t)
                         }
                         runCatching { channel.close() }
                         // Stop must end a pending initial-connect wait without a long join.
-                        var remaining = RECONNECT_DELAY_MS
+                        var remaining = delayMs
                         while (running && remaining > 0) {
                             val step = minOf(100L, remaining)
                             sleepMs(step)

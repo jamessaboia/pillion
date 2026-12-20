@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private val wifiLink by lazy { AndroidWifiLink(applicationContext, ::requestWifiPermissions) }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val xmaxMediaAccessGranted = MutableStateFlow(false)
+    private val weatherLocationGranted = MutableStateFlow(false)
     private val dashRuntimeReady = MutableStateFlow(true)
     private val xmaxPreviewBattery = MutableStateFlow<XmaxPhoneBattery?>(null)
     private val xmaxPreviewNowPlaying = MutableStateFlow<XmaxNowPlaying?>(null)
@@ -102,10 +103,16 @@ class MainActivity : ComponentActivity() {
         if (granted.values.all { it }) requestProjection()
     }
 
-    // Wi-Fi scan works without these; they only add the SSID and nearby networks to the logs.
+    // Wi-Fi scan & Open-Meteo rain-ahead radar both use Android location permissions.
     private val wifiPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { }
+
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        weatherLocationGranted.value = hasWeatherLocationPermission()
+    }
 
     private var pendingNotifGrantAction: (() -> Unit)? = null
     private var dashSetupRef: AndroidDashSetup? = null
@@ -130,6 +137,7 @@ class MainActivity : ComponentActivity() {
         dashSetupRef = dashSetup
         val xmaxInstalledItems = XmaxInstalledAppsResolver.resolveItems(applicationContext)
         xmaxMediaAccessGranted.value = XmaxMediaSessionBridge.isNotificationAccessGranted(applicationContext)
+        weatherLocationGranted.value = hasWeatherLocationPermission()
         refreshDashRuntimeReady()
         xmaxPreviewBattery.value = XmaxBatteryMonitor.readOnce(applicationContext)
         val mediaBridge = XmaxMediaSessionBridge(
@@ -184,10 +192,46 @@ class MainActivity : ComponentActivity() {
                 channelBusyHint = CaptureService.channelBusyHint,
                 streetCrossInstalled = streetCrossInstalled,
                 onOpenBusyChannelSettings = { openBusyChannelAppSettings(streetCrossInstalled) },
+                weatherLocationGranted = weatherLocationGranted,
+                onRequestLocationPermission = ::requestWeatherLocationPermission,
                 onShareLogs = { DiagnosticLogs.share(this) },
                 wifiLink = wifiLink,
             )
         }
+        maybeAutoStartFromPrompt(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        maybeAutoStartFromPrompt(intent)
+    }
+
+    private fun maybeAutoStartFromPrompt(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_AUTO_START_COCKPIT, false) != true) return
+        intent.removeExtra(EXTRA_AUTO_START_COCKPIT)
+        if (CaptureService.mode.value != CastMode.NONE) return
+        val settings = MirrorSettings(
+            quality = 45,
+            maxFps = 5,
+            dashResolution = settingsStore.dashResolution(),
+            dashDpi = settingsStore.dashDpi(),
+            dashMargins = settingsStore.dashMargins(),
+            dashMarginColor = settingsStore.dashMarginColor(),
+        )
+        startXmaxDash(settings)
+    }
+
+    private fun hasWeatherLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestWeatherLocationPermission() {
+        val wanted = listOf(
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty()) runOnUiThread { locationPermissionLauncher.launch(wanted.toTypedArray()) }
     }
 
     override fun onStart() {
@@ -199,6 +243,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         xmaxMediaAccessGranted.value = XmaxMediaSessionBridge.isNotificationAccessGranted(applicationContext)
+        weatherLocationGranted.value = hasWeatherLocationPermission()
         refreshDashRuntimeReady()
         dashSetupRef?.refreshEnvironment()
         previewMediaBridge?.refresh()
@@ -395,7 +440,8 @@ class MainActivity : ComponentActivity() {
             }
     }
 
-    private companion object {
-        const val PKG_GARMIN_STREETCROSS = "com.garmin.android.apps.streetcross"
+    companion object {
+        const val EXTRA_AUTO_START_COCKPIT = "app.pillion.extra.AUTO_START_COCKPIT"
+        private const val PKG_GARMIN_STREETCROSS = "com.garmin.android.apps.streetcross"
     }
 }

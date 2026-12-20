@@ -29,6 +29,7 @@ import app.pillion.core.i18n.AppStrings
 import app.pillion.core.xmax.PKG_GOOGLE_MAPS
 import app.pillion.core.xmax.PKG_WAZE
 import app.pillion.core.xmax.XmaxAppId
+import app.pillion.core.xmax.XmaxAutoStopPolicy
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDeckMode
 import kotlinx.coroutines.CoroutineScope
@@ -59,7 +60,10 @@ class CaptureService : Service() {
     private var dashModeSource: DashModeScreenSource? = null
     private var xmaxHybridSource: XmaxHybridScreenSource? = null
     private var xmaxBatteryMonitor: XmaxBatteryMonitor? = null
+    private var xmaxWeatherMonitor: XmaxWeatherMonitor? = null
     private var xmaxMediaBridge: XmaxMediaSessionBridge? = null
+    private var autoStopWatchdogJob: Job? = null
+    @Volatile private var disconnectedSinceMs: Long = 0L
     private var screenReceiver: BroadcastReceiver? = null
     @Volatile private var dashPromotedAtMs = 0L
     @Volatile private var dashSawLockedKeyguard = false
@@ -299,6 +303,8 @@ class CaptureService : Service() {
             fail("XMAX Dash foreground service unavailable")
             return
         }
+        XmaxBluetoothPromptReceiver.dismiss(this)
+        val settingsStore = AndroidSettingsStore(applicationContext)
         val items = XmaxInstalledAppsResolver.resolveItems(this)
         var controllerRef: XmaxDashController? = null
         var hybridRef: XmaxHybridScreenSource? = null
@@ -345,6 +351,17 @@ class CaptureService : Service() {
         activeXmaxMediaBridge = mediaBridge
         batteryMonitor.start()
         mediaBridge.start()
+        if (settingsStore.weatherAlertsEnabled()) {
+            val weatherMonitor = XmaxWeatherMonitor(
+                context = applicationContext,
+                scope = scope,
+                speedKmhProvider = { controller.state.value.speed?.value },
+                onWeatherUpdated = { snapshot -> controller.updateWeather(snapshot) },
+            )
+            xmaxWeatherMonitor = weatherMonitor
+            weatherMonitor.start()
+        }
+        startAutoStopWatchdog(settingsStore)
         scope.launch {
             XmaxMediaNotificationListener.activeNavigation.collect { nav ->
                 controller.updateNavigation(nav)
@@ -427,7 +444,54 @@ class CaptureService : Service() {
             deduplicateStaticFrames = true,
             staticFrameKeepaliveMs = XMAX_STATIC_KEEPALIVE_MS,
             minInterFrameGapMs = XMAX_POST_ACK_GAP_MS,
+            reconnectDelayProvider = XmaxAutoStopPolicy::reconnectDelayMs,
         )
+    }
+
+    private fun startAutoStopWatchdog(settingsStore: AndroidSettingsStore) {
+        disconnectedSinceMs = System.currentTimeMillis()
+        autoStopWatchdogJob?.cancel()
+        autoStopWatchdogJob = scope.launch {
+            while (!stopping) {
+                delay(AUTO_STOP_CHECK_INTERVAL_MS)
+                if (stopping) break
+                val since = disconnectedSinceMs
+                if (since == 0L) continue // currently streaming on the bike
+                val timeoutMinutes = settingsStore.autoStopMinutes()
+                val disconnectedMs = (System.currentTimeMillis() - since).coerceAtLeast(0L)
+                if (XmaxAutoStopPolicy.shouldAutoStop(disconnectedMs, timeoutMinutes)) {
+                    Log.i(TAG, "xmax-dash: auto-stopping after $timeoutMinutes min without XMAX 300")
+                    postAutoStoppedNotification(timeoutMinutes)
+                    stopSelf()
+                    break
+                }
+            }
+        }
+    }
+
+    private fun postAutoStoppedNotification(timeoutMinutes: Int) {
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val strings = AppStrings.current()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL_ID, strings.notifChannelName, NotificationManager.IMPORTANCE_LOW),
+                )
+            }
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            val notif = builder
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setContentTitle(strings.notifAutoStoppedTitle)
+                .setContentText("${strings.notifAutoStoppedPrefix}$timeoutMinutes${strings.notifAutoStoppedSuffix}")
+                .setAutoCancel(true)
+                .build()
+            nm.notify(NOTIF_AUTO_STOP_ID, notif)
+        }
     }
 
     @Synchronized
@@ -596,6 +660,7 @@ class CaptureService : Service() {
         deduplicateStaticFrames: Boolean = false,
         staticFrameKeepaliveMs: Long = 0L,
         minInterFrameGapMs: Long = 0L,
+        reconnectDelayProvider: (disconnectedMs: Long) -> Long = { 1500L },
     ) {
         val mirror = MirrorEngine(
             channel = RfcommByteChannel(),
@@ -608,6 +673,7 @@ class CaptureService : Service() {
             deduplicateStaticFrames = deduplicateStaticFrames,
             staticFrameKeepaliveMs = staticFrameKeepaliveMs,
             minInterFrameGapMs = minInterFrameGapMs,
+            reconnectDelayProvider = reconnectDelayProvider,
         )
         engine = mirror
         scope.launch {
@@ -618,7 +684,13 @@ class CaptureService : Service() {
         scope.launch {
             mirror.state.collect { state ->
                 _state.value = state
-                _xmaxController.value?.setLinkConnected(state is MirrorState.Streaming)
+                val isStreaming = state is MirrorState.Streaming
+                _xmaxController.value?.setLinkConnected(isStreaming)
+                if (isStreaming) {
+                    disconnectedSinceMs = 0L
+                } else if (disconnectedSinceMs == 0L) {
+                    disconnectedSinceMs = System.currentTimeMillis()
+                }
                 val strings = AppStrings.current()
                 when (state) {
                     is MirrorState.Streaming -> updateNotification("${strings.notifStreamingPrefix}${state.kbPerFrame} KB")
@@ -662,6 +734,10 @@ class CaptureService : Service() {
         screenReceiver = null
         xmaxBatteryMonitor?.stop()
         xmaxBatteryMonitor = null
+        xmaxWeatherMonitor?.stop()
+        xmaxWeatherMonitor = null
+        autoStopWatchdogJob?.cancel()
+        autoStopWatchdogJob = null
         xmaxMediaBridge?.stop()
         if (activeXmaxMediaBridge === xmaxMediaBridge) activeXmaxMediaBridge = null
         xmaxMediaBridge = null
@@ -775,6 +851,8 @@ class CaptureService : Service() {
          */
         private const val XMAX_STATIC_KEEPALIVE_MS = 1500L
         private const val NOTIF_ID = 1
+        private const val NOTIF_AUTO_STOP_ID = 1202
+        private const val AUTO_STOP_CHECK_INTERVAL_MS = 15_000L
         private const val CHANNEL_ID = "pillion"
         private const val TAG = "Pillion"
         private const val MAX_SESSION_MS = 12L * 60 * 60 * 1000 // 12h full-day touring cap

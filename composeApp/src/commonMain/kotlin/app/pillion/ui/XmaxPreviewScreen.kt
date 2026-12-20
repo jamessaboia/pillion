@@ -56,7 +56,9 @@ import app.pillion.core.xmax.XmaxManeuverIcon
 import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
-import app.pillion.core.xmax.formatXmaxRoadBarText
+import app.pillion.core.xmax.XmaxWeatherCondition
+import app.pillion.core.xmax.XmaxWeatherSnapshot
+import app.pillion.core.xmax.evaluateRainAlert
 import app.pillion.protocol.ServiceType
 import kotlinx.coroutines.delay
 
@@ -83,6 +85,7 @@ internal fun XmaxPreviewScreen(
 ) {
     val strings = AppStrings.current()
     val rawState by controller.state.collectAsState()
+    val liveRoadBar by controller.roadBarText.collectAsState()
     var tick by remember { mutableLongStateOf(0L) }
     var showSafeZoneOverlay by remember { mutableStateOf(true) }
     var showRestrictedDialog by remember { mutableStateOf(false) }
@@ -172,7 +175,6 @@ internal fun XmaxPreviewScreen(
                         Text("▼", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                     // Simulates the Yamaha native bottom bar (CUR_ROAD_NAME_UPDATE svc=3, ~46 / 234 height).
-                    val roadBarPreview = formatXmaxRoadBarText(snapshot)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -183,7 +185,7 @@ internal fun XmaxPreviewScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            roadBarPreview,
+                            liveRoadBar,
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -453,6 +455,55 @@ internal fun XmaxPreviewScreen(
                             else controller.clearSpeed()
                         },
                         label = { Text("svc65") },
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    strings.previewWeatherLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val hasRainAlert = snapshot.weather?.let(::evaluateRainAlert) != null
+                    FilterChip(
+                        selected = snapshot.weather == null,
+                        onClick = { controller.updateWeather(null) },
+                        label = { Text(strings.previewChipWeatherOff) },
+                    )
+                    FilterChip(
+                        selected = snapshot.weather != null && !hasRainAlert,
+                        onClick = {
+                            controller.updateWeather(
+                                XmaxWeatherSnapshot(
+                                    temperatureC = 24,
+                                    condition = XmaxWeatherCondition.CLEAR,
+                                    localRainProbPct = 10,
+                                    localRainMmPerH = 0.0,
+                                ),
+                            )
+                        },
+                        label = { Text(strings.previewChipWeatherDry) },
+                    )
+                    FilterChip(
+                        selected = hasRainAlert,
+                        onClick = {
+                            controller.updateWeather(
+                                XmaxWeatherSnapshot(
+                                    temperatureC = 21,
+                                    condition = XmaxWeatherCondition.CLOUDY,
+                                    localRainProbPct = 20,
+                                    localRainMmPerH = 0.0,
+                                    aheadRainProbPct = 75,
+                                    aheadRainMmPerH = 2.4,
+                                    aheadDistanceKm = 15,
+                                ),
+                            )
+                        },
+                        label = { Text(strings.previewChipWeatherRain) },
                     )
                 }
 

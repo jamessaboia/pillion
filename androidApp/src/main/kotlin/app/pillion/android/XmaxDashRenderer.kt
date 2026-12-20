@@ -22,6 +22,7 @@ import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
 import app.pillion.core.xmax.XmaxSpotifyAction
+import app.pillion.core.xmax.formatXmaxWeatherPillText
 import java.io.ByteArrayOutputStream
 
 /**
@@ -941,18 +942,24 @@ object XmaxDashRenderer {
 
         val item = state.selectedItem ?: return
         val cx = rect.centerX()
+        // Only render a weather pill when an actionable rain alert exists (zero redundancy with
+        // Yamaha XMAX 300's native ambient temperature/status bar in dry weather).
+        val rainPillText = state.weather?.let { formatXmaxWeatherPillText(it, strings) }
+        val hasRainPill = rainPillText != null
 
-        val iconSize = 40f
-        val iconRect = RectF(cx - iconSize / 2f, rect.top + 14f, cx + iconSize / 2f, rect.top + 14f + iconSize)
+        val iconSize = if (hasRainPill) 34f else 40f
+        val iconTop = if (hasRainPill) rect.top + 9f else rect.top + 14f
+        val iconRect = RectF(cx - iconSize / 2f, iconTop, cx + iconSize / 2f, iconTop + iconSize)
         drawAppIcon(canvas, item.id, iconRect, focused = true)
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_TEXT_PRIMARY
-            textSize = 19f
+            textSize = if (hasRainPill) 17.5f else 19f
             typeface = BOLD_SANS
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(ellipsize(item.label, titlePaint, rect.width() - 18f), cx, rect.top + 79f, titlePaint)
+        val titleY = if (hasRainPill) rect.top + 63f else rect.top + 79f
+        canvas.drawText(ellipsize(item.label, titlePaint, rect.width() - 18f), cx, titleY, titlePaint)
 
         val pausedTrack = state.nowPlaying?.takeIf { !it.isPlaying }
         val isMapApp = item.id == XmaxAppId.GOOGLE_MAPS || item.id == XmaxAppId.WAZE
@@ -1010,11 +1017,33 @@ object XmaxDashRenderer {
 
         val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = statusColor
-            textSize = 12f
+            textSize = if (hasRainPill) 11.5f else 12f
             typeface = BOLD_SANS
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(statusText, cx, rect.top + 100f, statusPaint)
+        val statusY = if (hasRainPill) rect.top + 81f else rect.top + 100f
+        canvas.drawText(statusText, cx, statusY, statusPaint)
+
+        if (rainPillText != null) {
+            val pillRect = RectF(rect.left + 12f, rect.top + 90f, rect.right - 12f, rect.top + 111f)
+            val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3B2007") }
+            val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = COLOR_AMBER
+                style = Paint.Style.STROKE
+                strokeWidth = 1f
+            }
+            canvas.drawRoundRect(pillRect, 6f, 6f, pillBg)
+            canvas.drawRoundRect(pillRect, 6f, 6f, pillBorder)
+
+            val weatherPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = COLOR_AMBER_TEXT
+                textSize = 11f
+                typeface = BOLD_SANS
+                textAlign = Paint.Align.CENTER
+            }
+            val weatherBaseline = pillRect.centerY() - (weatherPaint.ascent() + weatherPaint.descent()) / 2f
+            canvas.drawText(ellipsize(rainPillText, weatherPaint, pillRect.width() - 10f), cx, weatherBaseline, weatherPaint)
+        }
 
         val dividerPaint = Paint().apply {
             color = COLOR_CARD_BORDER

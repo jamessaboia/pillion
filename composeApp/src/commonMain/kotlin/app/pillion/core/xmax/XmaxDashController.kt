@@ -52,6 +52,7 @@ class XmaxDashController(
     private val nowMs: () -> Long = { platformNowMs() },
     private val feedbackDurationMs: Long = DEFAULT_FEEDBACK_DURATION_MS,
     private val spotifyBackDoubleTapWindowMs: Long = DEFAULT_SPOTIFY_BACK_DOUBLE_TAP_WINDOW_MS,
+    private val rainAlertCooldownMs: Long = DEFAULT_RAIN_ALERT_COOLDOWN_MS,
     private val scheduleDelayed: (delayMs: Long, block: () -> Unit) -> () -> Unit = ::defaultScheduleDelayed,
     private val onManualLiveMapExit: () -> Unit = {},
 ) {
@@ -84,6 +85,9 @@ class XmaxDashController(
     private var warnedBattery10 = false
     private var warnedTempWarm = false
     private var warnedTempHot = false
+
+    private val weatherAlertLock = Any()
+    private var lastRainAlertAtMs: Long? = null
 
     @Volatile private var lastNavButtonAtMs: Long? = null
     @Volatile private var lastNavServiceType: Int? = null
@@ -376,6 +380,46 @@ class XmaxDashController(
         } else if (alertPercent != null) {
             Logger.d("xmax-dash: low phone battery alert ${alertPercent}% via svc=3")
             flashRoadBarText("${strings.roadBarBatteryLowPrefix}${alertPercent}%", ROAD_BAR_BATTERY_FLASH_DURATION_MS)
+        }
+    }
+
+    /**
+     * Updates the latest ambient & rain-ahead weather snapshot (Open-Meteo).
+     * Only bumps `state.version` on meaningful visual changes (preserving static-frame dedupe)
+     * and fires a one-shot `5 s` `svc=3` rain alert with a 20-minute cooldown while wet.
+     */
+    fun updateWeather(snapshot: XmaxWeatherSnapshot?) {
+        _state.update { current ->
+            if (current.weather == snapshot) current
+            else {
+                val displayChanged = hasMeaningfulWeatherDisplayChange(current.weather, snapshot)
+                current.copy(
+                    weather = snapshot,
+                    version = if (displayChanged) current.version + 1 else current.version,
+                )
+            }
+        }
+        val alert = snapshot?.let(::evaluateRainAlert)
+        val now = nowMs()
+        val shouldFlash = synchronized(weatherAlertLock) {
+            if (alert == null) {
+                // Re-arm immediately once conditions dry out so a later storm warns promptly.
+                lastRainAlertAtMs = null
+                false
+            } else {
+                val prev = lastRainAlertAtMs
+                if (prev == null || (now - prev) >= rainAlertCooldownMs) {
+                    lastRainAlertAtMs = now
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        if (shouldFlash && alert != null) {
+            val barText = formatXmaxRainBarText(alert, stringsProvider())
+            Logger.d("xmax-dash: rain-ahead alert via svc=3 -> $barText")
+            flashRoadBarText(barText, ROAD_BAR_RAIN_FLASH_DURATION_MS)
         }
     }
 
@@ -963,6 +1007,8 @@ class XmaxDashController(
         const val ROAD_BAR_TRACK_CHANGE_FLASH_DURATION_MS = 3000L
         const val ROAD_BAR_BATTERY_FLASH_DURATION_MS = 4000L
         const val ROAD_BAR_THERMAL_FLASH_DURATION_MS = 4000L
+        const val ROAD_BAR_RAIN_FLASH_DURATION_MS = 5000L
+        const val DEFAULT_RAIN_ALERT_COOLDOWN_MS = 20L * 60L * 1000L
         const val BATTERY_ALERT_20_THRESHOLD = 20
         const val BATTERY_ALERT_20_RESET = 25
         const val BATTERY_ALERT_10_THRESHOLD = 10

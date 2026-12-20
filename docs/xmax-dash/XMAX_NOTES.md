@@ -115,6 +115,15 @@ Record only real observations gathered from testing with the bike and phone.
   - **`1500 ms` static keepalive — 100% VALIDATED:** Ran continuously for **45 s** (`19:30:39`–`19:31:24`) at 1 frame / `1.50 s` (`skippedStatic=85–90`, ACK `69–97 ms`) with **zero** Yamaha blue loading spinner, zero disconnects, and instant `▲`/`▼` response.
   - **Heads-Up pairing channel verified (`18:26:42`):** Confirmed `pillion_adb_pairing_heads_up` notification fired on pairing completion; uninstall/reinstall seamlessly kept loopback readiness and auto-respawned `DashServer` with the new APK.
 
+- **2026-12-19 (SPEC-12 field test on Yamaha XMAX 300 2026 + S23):**
+  - **1-tap BT launch prompt (`ACL_CONNECTED`) — VALIDATED:** Turning the XMAX ignition ON immediately delivered the 1-tap launch notification; tapping it connected automatically to the bike (huge time saver at fuel stops).
+  - **Field catch for SPEC-13:** Multiple rapid `ACL_CONNECTED` broadcasts while the XMAX connects its Bluetooth profiles caused repeated phone vibration bursts until settled — queue `30 s` debounce + `.setOnlyAlertOnce(true)` + quiet channel v2 for SPEC-13.
+  - **10-min Auto-Stop — VALIDATED:** Turning ignition OFF and waiting 10 min cleanly stopped the Cockpit and released the WakeLock.
+  - **UX notes for SPEC-13:**
+    - While waiting during the 10-min Auto-Stop window with the app open, `"Conectando à XMAX 300…"` + spinner needs a clear subtitle explaining it will auto-stop after X min.
+    - Keep **"Cockpit"** term (clear & approved) and keep the top-left TFT status strip (`● + phone battery %`, confirmed useful alongside Yamaha's native top bar), replacing `"BT"` with a clearer status label/Bluetooth icon for non-technical riders.
+    - Dry ambient temperature was removed from the TFT Hero Card in SPEC-12 (zero redundancy with Yamaha's native top bar), keeping weather snapshots stored internally and rendering only actionable rain alerts.
+
 ## Deferred Investigations (Future Specs)
 - **Validate post-reboot 10s Quick Reconnect (`_adb-tls-connect._tcp`) after an actual S23 reboot** (not yet rebooted during SPEC-11 test because loopback `127.0.0.1:5555` survived app reinstall).
 - **Future Touring Specs (SPEC-12+):** Weather-ahead / fuel-station alerts on `svc=3` or other road-trip conveniences alongside Waze (city) & Google Maps (highway).

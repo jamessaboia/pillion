@@ -56,6 +56,13 @@ interface Strings {
     val roadBarBatteryLowPrefix: String
     val roadBarPhoneWarmPrefix: String
     val roadBarPhoneHotPrefix: String
+    val roadBarRainAheadPrefix: String
+    val roadBarRainSoonPrefix: String
+    val tftWeatherClear: String
+    val tftWeatherCloudy: String
+    val tftWeatherFog: String
+    val tftWeatherRainShort: String
+    val tftWeatherStorm: String
 
     // ---- TFT Spotify 1-Click Deck ----
     val spotifyNextTrack: String
@@ -167,6 +174,10 @@ interface Strings {
     val previewChipLiveMapReady: String
     val previewSilentSpeedPrefix: String
     val previewSilentSpeedSuffix: String
+    val previewWeatherLabel: String
+    val previewChipWeatherOff: String
+    val previewChipWeatherDry: String
+    val previewChipWeatherRain: String
 
     // ---- DashOnboarding (Wireless Debugging for Live Map) ----
     val dashOnboardCloseCd: String
@@ -249,6 +260,13 @@ interface Strings {
     val notifTitle: String
     val notifConnecting: String
     val notifStreamingPrefix: String
+    val notifAutoStoppedTitle: String
+    val notifAutoStoppedPrefix: String
+    val notifAutoStoppedSuffix: String
+    val notifBtPromptChannelName: String
+    val notifBtPromptTitle: String
+    val notifBtPromptBody: String
+    val notifBtPromptAction: String
 
     // ---- Settings & About / Licenses ----
     val settingsTitle: String
@@ -264,6 +282,15 @@ interface Strings {
     val settingsLiveMapDisable: String
     val settingsLiveMapSetup: String
     val settingsLiveMapFootnote: String
+    val settingsTouringSection: String
+    val settingsAutoStopTitle: String
+    val settingsAutoStopSub: String
+    val settingsAutoStopOff: String
+    val settingsBtPromptTitle: String
+    val settingsBtPromptSub: String
+    val settingsWeatherTitle: String
+    val settingsWeatherSub: String
+    val settingsWeatherLocHint: String
     val settingsDiagSection: String
     val settingsShareLogs: String
     val settingsShareLogsSub: String
@@ -337,6 +364,13 @@ object StringsEn : Strings {
     override val roadBarBatteryLowPrefix = "! Phone battery "
     override val roadBarPhoneWarmPrefix = "! Phone warm "
     override val roadBarPhoneHotPrefix = "! HEAT ALERT "
+    override val roadBarRainAheadPrefix = "! Rain "
+    override val roadBarRainSoonPrefix = "! Rain soon · "
+    override val tftWeatherClear = "Clear"
+    override val tftWeatherCloudy = "Cloudy"
+    override val tftWeatherFog = "Fog"
+    override val tftWeatherRainShort = "Rain"
+    override val tftWeatherStorm = "Storm"
 
     override val spotifyNextTrack = "Next Track"
     override val spotifyPlay = "Play"
@@ -443,6 +477,10 @@ object StringsEn : Strings {
     override val previewChipLiveMapReady = "Live Map"
     override val previewSilentSpeedPrefix = "Silent svc=65 speed in memory: "
     override val previewSilentSpeedSuffix = " (hidden on TFT — bike left LCD owns speed)."
+    override val previewWeatherLabel = "Weather pill & rain-ahead alert (Open-Meteo)"
+    override val previewChipWeatherOff = "No weather"
+    override val previewChipWeatherDry = "24°C Clear"
+    override val previewChipWeatherRain = "Rain 15km"
 
     override val dashOnboardCloseCd = "Close setup"
     override val dashOnboardWifiBannerTitle = "Connect to Wi-Fi for 30 seconds"
@@ -522,6 +560,13 @@ object StringsEn : Strings {
     override val notifTitle = "XMAX Ride · XMAX 300"
     override val notifConnecting = "Connecting to XMAX 300…"
     override val notifStreamingPrefix = "Cockpit active · "
+    override val notifAutoStoppedTitle = "XMAX Ride paused to save battery"
+    override val notifAutoStoppedPrefix = "Stopped automatically after "
+    override val notifAutoStoppedSuffix = " min without the XMAX 300."
+    override val notifBtPromptChannelName = "XMAX 300 connection prompt"
+    override val notifBtPromptTitle = "Yamaha XMAX 300 connected"
+    override val notifBtPromptBody = "Tap to launch the XMAX Ride Cockpit."
+    override val notifBtPromptAction = "Start Cockpit"
 
     override val settingsTitle = "Settings"
     override val settingsAppearanceSection = "Appearance"
@@ -536,6 +581,15 @@ object StringsEn : Strings {
     override val settingsLiveMapDisable = "Disable"
     override val settingsLiveMapSetup = "Set up"
     override val settingsLiveMapFootnote = "Wi-Fi is only needed once during pairing. On the road, Live Map runs completely offline until the phone restarts."
+    override val settingsTouringSection = "Touring & Autonomy"
+    override val settingsAutoStopTitle = "Auto-stop after parking"
+    override val settingsAutoStopSub = "Stops Cockpit & WakeLock if the XMAX 300 stays off, saving phone battery."
+    override val settingsAutoStopOff = "Off"
+    override val settingsBtPromptTitle = "1-tap prompt when bike connects"
+    override val settingsBtPromptSub = "Shows a gentle notification when the XMAX 300 links over Bluetooth."
+    override val settingsWeatherTitle = "Rain-ahead radar (Open-Meteo)"
+    override val settingsWeatherSub = "Free, no API key. Checks 15 km ahead and flashes a 5 s alert on the bottom bar only if rain is expected."
+    override val settingsWeatherLocHint = "Needs location permission to fetch local & ahead weather."
     override val settingsDiagSection = "Diagnostics"
     override val settingsShareLogs = "Share diagnostic logs"
     override val settingsShareLogsSub = "Exports logcat .zip for XMAX 300 field analysis"
@@ -550,7 +604,7 @@ object StringsEn : Strings {
     override val licenseDialogRequiredNotice = "Required Notice: Copyright 2026 the Pillion authors"
     override val licenseDialogUrlLabel = "View PolyForm 1.0.0 license"
     override val licenseDialogThirdPartyTitle = "Third-Party Components"
-    override val licenseDialogThirdPartyBody = "Includes open-source libraries: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only), and sdl_android / bson_java_port (BSD-3-Clause)."
+    override val licenseDialogThirdPartyBody = "Includes open-source libraries: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only), and sdl_android / bson_java_port (BSD-3-Clause). Weather data by Open-Meteo.com (CC BY 4.0)."
     override val licenseDialogSourceLink = "Upstream Pillion source code"
     override val licenseDialogClose = "Close"
 }
@@ -602,6 +656,13 @@ object StringsPtBr : Strings {
     override val roadBarBatteryLowPrefix = "! Bateria celular "
     override val roadBarPhoneWarmPrefix = "! Celular quente "
     override val roadBarPhoneHotPrefix = "! ALERTA CALOR "
+    override val roadBarRainAheadPrefix = "! Chuva "
+    override val roadBarRainSoonPrefix = "! Chuva em breve · "
+    override val tftWeatherClear = "Limpo"
+    override val tftWeatherCloudy = "Nublado"
+    override val tftWeatherFog = "Neblina"
+    override val tftWeatherRainShort = "Chuva"
+    override val tftWeatherStorm = "Tempestade"
 
     override val spotifyNextTrack = "Próxima Faixa"
     override val spotifyPlay = "Play"
@@ -708,6 +769,10 @@ object StringsPtBr : Strings {
     override val previewChipLiveMapReady = "Mapa Real"
     override val previewSilentSpeedPrefix = "Velocidade svc=65 em memória: "
     override val previewSilentSpeedSuffix = " (oculta no TFT — LCD esquerdo da moto já mostra)."
+    override val previewWeatherLabel = "Selo de clima e alerta de chuva à frente (Open-Meteo)"
+    override val previewChipWeatherOff = "Sem clima"
+    override val previewChipWeatherDry = "24°C Limpo"
+    override val previewChipWeatherRain = "Chuva 15km"
 
     override val dashOnboardCloseCd = "Fechar configuração"
     override val dashOnboardWifiBannerTitle = "Conecte-se ao Wi-Fi por 30 segundos"
@@ -787,6 +852,13 @@ object StringsPtBr : Strings {
     override val notifTitle = "XMAX Ride · XMAX 300"
     override val notifConnecting = "Conectando à XMAX 300…"
     override val notifStreamingPrefix = "Cockpit ativo · "
+    override val notifAutoStoppedTitle = "XMAX Ride encerrado para poupar bateria"
+    override val notifAutoStoppedPrefix = "Desligado automaticamente após "
+    override val notifAutoStoppedSuffix = " min sem a XMAX 300."
+    override val notifBtPromptChannelName = "Aviso de conexão da XMAX 300"
+    override val notifBtPromptTitle = "Yamaha XMAX 300 conectada"
+    override val notifBtPromptBody = "Toque para iniciar o Cockpit XMAX Ride."
+    override val notifBtPromptAction = "Iniciar Cockpit"
 
     override val settingsTitle = "Configurações"
     override val settingsAppearanceSection = "Aparência"
@@ -801,6 +873,15 @@ object StringsPtBr : Strings {
     override val settingsLiveMapDisable = "Desativar"
     override val settingsLiveMapSetup = "Configurar"
     override val settingsLiveMapFootnote = "O Wi-Fi só é necessário uma vez no pareamento. Na estrada, o Mapa Real roda 100% offline até o celular reiniciar."
+    override val settingsTouringSection = "Viagem e Autonomia"
+    override val settingsAutoStopTitle = "Desligar sozinho após estacionar"
+    override val settingsAutoStopSub = "Encerra o Cockpit e o WakeLock se a XMAX 300 ficar desligada, poupando bateria do celular."
+    override val settingsAutoStopOff = "Deslig."
+    override val settingsBtPromptTitle = "Aviso 1-toque ao ligar a moto"
+    override val settingsBtPromptSub = "Mostra uma notificação discreta quando a XMAX 300 conecta no Bluetooth."
+    override val settingsWeatherTitle = "Radar de chuva à frente (Open-Meteo)"
+    override val settingsWeatherSub = "100% gratuito, sem chave. Verifica 15 km à frente e exibe alerta de 5 s na barra inferior só se houver previsão de chuva."
+    override val settingsWeatherLocHint = "Precisa de permissão de localização para consultar o clima no trajeto."
     override val settingsDiagSection = "Diagnóstico"
     override val settingsShareLogs = "Exportar logs de diagnóstico"
     override val settingsShareLogsSub = "Exporta .zip do logcat para análise na XMAX 300"
@@ -815,7 +896,7 @@ object StringsPtBr : Strings {
     override val licenseDialogRequiredNotice = "Required Notice: Copyright 2026 the Pillion authors"
     override val licenseDialogUrlLabel = "Ver licença PolyForm 1.0.0 completa"
     override val licenseDialogThirdPartyTitle = "Componentes de Terceiros"
-    override val licenseDialogThirdPartyBody = "Inclui bibliotecas open-source: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only) e sdl_android / bson_java_port (BSD-3-Clause)."
+    override val licenseDialogThirdPartyBody = "Inclui bibliotecas open-source: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only) e sdl_android / bson_java_port (BSD-3-Clause). Dados meteorológicos por Open-Meteo.com (CC BY 4.0)."
     override val licenseDialogSourceLink = "Código-fonte upstream (Pillion)"
     override val licenseDialogClose = "Fechar"
 }

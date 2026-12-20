@@ -7,6 +7,7 @@ import app.pillion.core.DashMarginColor
 import app.pillion.core.DashResolution
 import app.pillion.core.SettingsStore
 import app.pillion.core.ThemeMode
+import app.pillion.core.xmax.XmaxAutoStopPolicy
 
 /** [SettingsStore] backed by SharedPreferences. Single responsibility: persist preferences. */
 class AndroidSettingsStore(context: Context) : SettingsStore {
@@ -70,6 +71,27 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         prefs.edit().putString(KEY_BIKE, id).apply()
     }
 
+    override fun autoStopMinutes(): Int =
+        XmaxAutoStopPolicy.sanitizeTimeoutMinutes(
+            prefs.getInt(KEY_AUTO_STOP_MINUTES, XmaxAutoStopPolicy.DEFAULT_TIMEOUT_MINUTES),
+        )
+
+    override fun setAutoStopMinutes(minutes: Int) {
+        prefs.edit().putInt(KEY_AUTO_STOP_MINUTES, XmaxAutoStopPolicy.sanitizeTimeoutMinutes(minutes)).apply()
+    }
+
+    override fun btPromptEnabled(): Boolean = prefs.getBoolean(KEY_BT_PROMPT_ENABLED, true)
+
+    override fun setBtPromptEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BT_PROMPT_ENABLED, enabled).apply()
+    }
+
+    override fun weatherAlertsEnabled(): Boolean = prefs.getBoolean(KEY_WEATHER_ALERTS_ENABLED, true)
+
+    override fun setWeatherAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WEATHER_ALERTS_ENABLED, enabled).apply()
+    }
+
     private companion object {
         const val KEY_THEME = "theme_mode"
         const val KEY_DASH_ENABLED = "dash_enabled"
@@ -78,5 +100,8 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         const val KEY_BIKE = "selected_bike_id"
         const val KEY_DASH_APP = "dash_app_package"
         const val KEY_DASH_DPI = "dash_dpi"
+        const val KEY_AUTO_STOP_MINUTES = "auto_stop_minutes"
+        const val KEY_BT_PROMPT_ENABLED = "bt_prompt_enabled"
+        const val KEY_WEATHER_ALERTS_ENABLED = "weather_alerts_enabled"
     }
 }

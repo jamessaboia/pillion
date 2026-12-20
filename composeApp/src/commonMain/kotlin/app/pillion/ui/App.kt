@@ -71,10 +71,17 @@ fun App(
     channelBusyHint: StateFlow<Boolean> = MutableStateFlow(false),
     streetCrossInstalled: Boolean = false,
     onOpenBusyChannelSettings: (() -> Unit)? = null,
+    weatherLocationGranted: StateFlow<Boolean> = MutableStateFlow(true),
+    onRequestLocationPermission: (() -> Unit)? = null,
     onShareLogs: (() -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") wifiLink: WifiLink? = null,
 ) {
     var themeMode by remember { mutableStateOf(settingsStore?.themeMode() ?: ThemeMode.DARK) }
+    var autoStopMinutes by remember {
+        mutableStateOf(settingsStore?.autoStopMinutes() ?: app.pillion.core.xmax.XmaxAutoStopPolicy.DEFAULT_TIMEOUT_MINUTES)
+    }
+    var btPromptEnabled by remember { mutableStateOf(settingsStore?.btPromptEnabled() ?: true) }
+    var weatherAlertsEnabled by remember { mutableStateOf(settingsStore?.weatherAlertsEnabled() ?: true) }
     PillionTheme(themeMode) {
         // Exclusive Yamaha XMAX 300 app: auto-bind the NaviLite Bluetooth profile without multi-bike onboarding.
         val profile = remember {
@@ -91,6 +98,7 @@ fun App(
         val activeMode by castMode.collectAsState()
         val runtimeReady by dashRuntimeReady.collectAsState()
         val busyHint by channelBusyHint.collectAsState()
+        val hasWeatherLocation by weatherLocationGranted.collectAsState()
         val quality = 45
         val maxFps = 5
         val shouldResumePairing = remember(settingsStore, dashSetup) {
@@ -210,6 +218,24 @@ fun App(
                     settingsStore?.setPendingPairingUntilMs(0L)
                     dashEnabled = false; settingsStore?.setDashEnabled(false)
                 },
+                autoStopMinutes = autoStopMinutes,
+                onAutoStopMinutes = { mins ->
+                    autoStopMinutes = mins
+                    settingsStore?.setAutoStopMinutes(mins)
+                },
+                btPromptEnabled = btPromptEnabled,
+                onBtPromptEnabled = { enabled ->
+                    btPromptEnabled = enabled
+                    settingsStore?.setBtPromptEnabled(enabled)
+                },
+                weatherAlertsEnabled = weatherAlertsEnabled,
+                onWeatherAlertsEnabled = { enabled ->
+                    weatherAlertsEnabled = enabled
+                    settingsStore?.setWeatherAlertsEnabled(enabled)
+                    if (enabled) onRequestLocationPermission?.invoke()
+                },
+                weatherLocationGranted = hasWeatherLocation,
+                onRequestLocationPermission = onRequestLocationPermission,
                 onShareLogs = onShareLogs,
                 onBack = { showSettings = false },
             )

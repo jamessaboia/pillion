@@ -39,4 +39,16 @@ interface SettingsStore {
      *  or null if they haven't chosen yet (→ show the bike-selection screen). */
     fun selectedBikeId(): String?
     fun setSelectedBikeId(id: String)
+
+    /** Minutes disconnected before XMAX Ride auto-stops (`10`, `15`, `20`, or `0` = Off). */
+    fun autoStopMinutes(): Int = app.pillion.core.xmax.XmaxAutoStopPolicy.DEFAULT_TIMEOUT_MINUTES
+    fun setAutoStopMinutes(minutes: Int) {}
+
+    /** Whether to show a 1-tap notification when the bonded Yamaha XMAX 300 connects over BT. */
+    fun btPromptEnabled(): Boolean = true
+    fun setBtPromptEnabled(enabled: Boolean) {}
+
+    /** Whether to query zero-cost Open-Meteo for rain-ahead alerts on `svc=3` & Launcher pill. */
+    fun weatherAlertsEnabled(): Boolean = true
+    fun setWeatherAlertsEnabled(enabled: Boolean) {}
 }

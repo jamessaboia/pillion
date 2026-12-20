@@ -145,6 +145,7 @@ data class XmaxDashState(
     val liveMapReady: Boolean = false,
     val speed: XmaxSpeedReading? = null,
     val battery: XmaxPhoneBattery? = null,
+    val weather: XmaxWeatherSnapshot? = null,
     val nowPlaying: XmaxNowPlaying? = null,
     val navGuidance: XmaxNavGuidance? = null,
     val mediaAccessGranted: Boolean = false,
