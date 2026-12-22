@@ -1,6 +1,7 @@
 package app.pillion.android
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -34,11 +35,13 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
         synchronized(navLock) {
             navEntries.clear()
             activeNavPackagesByKey.clear()
+            stopActionsByKey.clear()
             for (sbn in current) {
                 if (sbn.packageName in NAV_PACKAGES) {
                     val parsed = parseNavNotification(sbn)
                     if (parsed != null) navEntries[sbn.key] = parsed
                     updateNavPackageLocked(sbn, parsed)
+                    updateStopActionLocked(sbn)
                 }
             }
             publishLatestLocked()
@@ -49,6 +52,7 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
         synchronized(navLock) {
             navEntries.clear()
             activeNavPackagesByKey.clear()
+            stopActionsByKey.clear()
             publishLatestLocked()
         }
         super.onListenerDisconnected()
@@ -64,6 +68,7 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
                 navEntries.remove(sbn.key)
             }
             updateNavPackageLocked(sbn, parsed)
+            updateStopActionLocked(sbn)
             publishLatestLocked()
         }
     }
@@ -73,10 +78,33 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
         synchronized(navLock) {
             val removedNav = navEntries.remove(sbn.key) != null
             val removedPkg = activeNavPackagesByKey.remove(sbn.key) != null
+            stopActionsByKey.remove(sbn.key)
             if (removedNav || removedPkg) {
                 publishLatestLocked()
             }
         }
+    }
+
+    private fun updateStopActionLocked(sbn: StatusBarNotification) {
+        val action = findStopNavigationAction(sbn.notification)
+        if (action != null) {
+            stopActionsByKey.remove(sbn.key)
+            stopActionsByKey[sbn.key] = sbn.packageName to action
+        } else {
+            stopActionsByKey.remove(sbn.key)
+        }
+    }
+
+    private fun findStopNavigationAction(notification: Notification?): PendingIntent? {
+        val actions = notification?.actions ?: return null
+        for (action in actions) {
+            val intent = action.actionIntent ?: continue
+            val label = action.title?.toString()?.trim()?.lowercase().orEmpty()
+            if (STOP_ACTION_KEYWORDS.any { kw -> label.contains(kw) }) {
+                return intent
+            }
+        }
+        return null
     }
 
     private fun updateNavPackageLocked(sbn: StatusBarNotification, parsed: XmaxNavGuidance?) {
@@ -170,9 +198,23 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
 
     companion object {
         private val NAV_PACKAGES = setOf(PKG_GOOGLE_MAPS, PKG_WAZE)
+        private val STOP_ACTION_KEYWORDS = listOf(
+            "sair",
+            "encerrar",
+            "parar",
+            "desligar",
+            "fechar",
+            "exit",
+            "stop",
+            "end",
+            "switch off",
+            "turn off",
+            "close",
+        )
         private val navLock = Any()
         private val navEntries = LinkedHashMap<String, XmaxNavGuidance>()
         private val activeNavPackagesByKey = LinkedHashMap<String, String>()
+        private val stopActionsByKey = LinkedHashMap<String, Pair<String, PendingIntent>>()
         @Volatile private var lastNavDiagSig: String? = null
 
         private val _activeNavigation = MutableStateFlow<XmaxNavGuidance?>(null)
@@ -182,6 +224,29 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
         private val _activeNavAppPackage = MutableStateFlow<String?>(null)
         /** Most recently active navigation app package (Maps route or Waze ongoing session) for CarPlay auto-promote. */
         val activeNavAppPackage: StateFlow<String?> = _activeNavAppPackage.asStateFlow()
+
+        /**
+         * Invokes Google Maps / Waze's native ongoing-notification "Exit navigation" / "Sair da navegação"
+         * action when available, cleanly stopping an active turn-by-turn route without killing the app.
+         */
+        fun triggerStopNavigationAction(packageName: String? = null): Boolean {
+            val match = synchronized(navLock) {
+                val entries = stopActionsByKey.values.toList()
+                if (packageName != null) {
+                    entries.lastOrNull { it.first == packageName }
+                } else {
+                    entries.lastOrNull()
+                }
+            } ?: return false
+            val (pkg, pendingIntent) = match
+            return runCatching {
+                pendingIntent.send()
+                Logger.d("xmax-dash: triggered notification stop action pkg=$pkg")
+                true
+            }.onFailure { err ->
+                Logger.e("xmax-dash: notification stop action failed pkg=$pkg", err)
+            }.getOrDefault(false)
+        }
 
         private fun publishLatestLocked() {
             val latest = navEntries.values.lastOrNull()

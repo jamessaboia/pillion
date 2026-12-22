@@ -8,6 +8,8 @@ import app.pillion.core.DashResolution
 import app.pillion.core.SettingsStore
 import app.pillion.core.ThemeMode
 import app.pillion.core.xmax.XmaxAutoStopPolicy
+import app.pillion.core.xmax.XmaxShortcutNavApp
+import app.pillion.core.xmax.XmaxShortcutNavUri
 
 /** [SettingsStore] backed by SharedPreferences. Single responsibility: persist preferences. */
 class AndroidSettingsStore(context: Context) : SettingsStore {
@@ -92,6 +94,45 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         prefs.edit().putBoolean(KEY_WEATHER_ALERTS_ENABLED, enabled).apply()
     }
 
+    override fun homeAddress(): String = prefs.getString(KEY_HOME_ADDRESS, "").orEmpty()
+
+    override fun setHomeAddress(address: String) {
+        val cleaned = XmaxShortcutNavUri.normalizeAddress(address)
+        prefs.edit().putString(KEY_HOME_ADDRESS, cleaned).apply()
+    }
+
+    override fun homeCoordinates(): String = prefs.getString(KEY_HOME_COORDS, "").orEmpty()
+
+    override fun setHomeCoordinates(coordinates: String) {
+        val canonical = XmaxShortcutNavUri.parseCoordinates(coordinates)
+            ?.let { "${it.first},${it.second}" }
+            .orEmpty()
+        prefs.edit().putString(KEY_HOME_COORDS, canonical).apply()
+    }
+
+    override fun workAddress(): String = prefs.getString(KEY_WORK_ADDRESS, "").orEmpty()
+
+    override fun setWorkAddress(address: String) {
+        val cleaned = XmaxShortcutNavUri.normalizeAddress(address)
+        prefs.edit().putString(KEY_WORK_ADDRESS, cleaned).apply()
+    }
+
+    override fun workCoordinates(): String = prefs.getString(KEY_WORK_COORDS, "").orEmpty()
+
+    override fun setWorkCoordinates(coordinates: String) {
+        val canonical = XmaxShortcutNavUri.parseCoordinates(coordinates)
+            ?.let { "${it.first},${it.second}" }
+            .orEmpty()
+        prefs.edit().putString(KEY_WORK_COORDS, canonical).apply()
+    }
+
+    override fun shortcutNavApp(): XmaxShortcutNavApp =
+        XmaxShortcutNavApp.fromName(prefs.getString(KEY_SHORTCUT_NAV_APP, null))
+
+    override fun setShortcutNavApp(app: XmaxShortcutNavApp) {
+        prefs.edit().putString(KEY_SHORTCUT_NAV_APP, app.name).apply()
+    }
+
     private companion object {
         const val KEY_THEME = "theme_mode"
         const val KEY_DASH_ENABLED = "dash_enabled"
@@ -103,5 +144,10 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         const val KEY_AUTO_STOP_MINUTES = "auto_stop_minutes"
         const val KEY_BT_PROMPT_ENABLED = "bt_prompt_enabled"
         const val KEY_WEATHER_ALERTS_ENABLED = "weather_alerts_enabled"
+        const val KEY_HOME_ADDRESS = "shortcut_home_address"
+        const val KEY_HOME_COORDS = "shortcut_home_coords"
+        const val KEY_WORK_ADDRESS = "shortcut_work_address"
+        const val KEY_WORK_COORDS = "shortcut_work_coords"
+        const val KEY_SHORTCUT_NAV_APP = "shortcut_nav_app"
     }
 }

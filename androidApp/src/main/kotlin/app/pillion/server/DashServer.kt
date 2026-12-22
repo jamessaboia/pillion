@@ -30,7 +30,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import android.util.Log
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.MotionEvent
 import android.view.Surface
+import app.pillion.core.xmax.XmaxShortcutNavUri
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
@@ -142,6 +146,10 @@ object DashServer {
     private var displayManager: DisplayManager? = null
     // Guards display/displayId/captureReader swaps (recreate, resize) across threads.
     private val displayLock = Any()
+    private val zoomLock = Any()
+    @Volatile private var lastZoomOutAtMs = 0L
+    @Volatile private var mapsRecenterTimer: Thread? = null
+    @Volatile private var mapsRecenterSeq = 0L
     @Volatile private var dashWakeLock: IBinder? = null
     // DisplayPowerController's view of the dash display. On Android 14 a virtual display's
     // DisplayInfo.state only says whether a surface is attached; power OFF arrives as onPaused().
@@ -162,6 +170,20 @@ object DashServer {
     private const val MAX_TRANSIENT_EMPTY_FRAMES = 2
     private val PANEL_OFF_RETRY_DELAYS_MS = longArrayOf(700L, 1500L)
     private const val DISPLAY_ON_WAIT_MS = 800L
+    private const val ZOOM_OUT_COOLDOWN_MS = 400L
+    private const val ZOOM_OUT_STEPS = 12
+    private const val ZOOM_OUT_STEP_DELAY_MS = 18L
+    private const val ZOOM_OUT_SETTLE_MS = 30L
+    /**
+     * Pixel-verified on Samsung S23 (`946x414 @ 160 dpi`) for Google Maps navigation mode:
+     * hits the `"Recentralizar"` / `"Recenter"` pill cleanly in both PT-BR and EN while sitting
+     * over blank map background when already in 3D Follow Mode.
+     */
+    private const val MAPS_RECENTER_DELAY_MS = 8_000L
+    private const val MAPS_RECENTER_X_FRACTION = 0.535f
+    private const val MAPS_RECENTER_Y_FRACTION = 0.855f
+    private const val INJECT_INPUT_EVENT_MODE_ASYNC = 0
+    private val STOP_NAV_ALLOWED_PACKAGES = setOf("com.google.android.apps.maps", "com.waze")
 
     // A screen wake lock bound to the dash display keeps only the dash's power group awake. Android 14
     // has no wakeUpWithDisplayId, so ACQUIRE_CAUSES_WAKEUP is the only per-group wake — and shell
@@ -383,6 +405,19 @@ object DashServer {
                         val keepPanel = parts.getOrNull(1) == "KEEP_PANEL"
                         promoteApp(component, blankMainPanel = !keepPanel)
                     }
+                    line.startsWith("NAVIGATE ") -> {
+                        val arg = line.removePrefix("NAVIGATE ").trim()
+                        val parts = arg.split(' ').filter { it.isNotBlank() }
+                        val component = parts.getOrNull(0).orEmpty()
+                        val uri = parts.getOrNull(1).orEmpty()
+                        val keepPanel = parts.getOrNull(2) == "KEEP_PANEL"
+                        navigateApp(component, uri, blankMainPanel = !keepPanel)
+                    }
+                    line.startsWith("STOP_NAV ") -> {
+                        val pkg = line.removePrefix("STOP_NAV ").trim()
+                        stopNavApp(pkg)
+                    }
+                    line == "ZOOM_OUT" -> zoomOutOnVirtualDisplay()
                     line == "PANEL_OFF" -> blankMainPanelWhilePromoted()
                     line == "DEMOTE" -> demoteApp()
                     line.startsWith("SIZE ") -> {
@@ -512,6 +547,7 @@ object DashServer {
     /** Move the target app onto the dash display and start encoding. */
     private fun promoteApp(component: String, blankMainPanel: Boolean = true) {
         if (displayId < 0 || component.isEmpty()) return
+        cancelPendingMapsRecenter()
         ensureDashDisplayOn("promote") // may replace the display, so relocate after it
 
         val prev = lastComponent
@@ -549,6 +585,417 @@ object DashServer {
             stopPanelOffRetries()
         }
         Log.i(TAG, "promoted $component to display $displayId (blankMainPanel=$blankMainPanel, switched=$switchingPackage)")
+    }
+
+    /**
+     * Launch a validated turn-by-turn navigation deep link ([uri]) directly onto the trusted
+     * VirtualDisplay (works even when the phone is locked in the rider's pocket).
+     * Never fires a trailing launcher `MAIN` intent that could cancel the route deep link.
+     */
+    private fun navigateApp(component: String, uri: String, blankMainPanel: Boolean = true) {
+        if (displayId < 0 || component.isEmpty() || !XmaxShortcutNavUri.isSafeNavigationUri(uri)) {
+            Log.w(TAG, "navigate: rejected invalid command component=$component")
+            return
+        }
+        cancelPendingMapsRecenter()
+        ensureDashDisplayOn("navigate")
+
+        val prev = lastComponent
+        val prevPkg = prev?.substringBefore('/')
+        val nextPkg = component.substringBefore('/')
+        val switchingPackage = prev != null && prevPkg != null && prevPkg != nextPkg
+        if (switchingPackage) {
+            latestJpeg = null
+            val prevTask = runCatching { taskAndDisplayForPackage(prevPkg) }.getOrNull()
+            if (prevTask != null && prevTask.second == displayId) {
+                Log.i(TAG, "navigate: returning previous $prevPkg (task ${prevTask.first}) from display $displayId -> 0 before $nextPkg")
+                relocateApp(prev, Display.DEFAULT_DISPLAY)
+                runCatching { Thread.sleep(250L) }
+            }
+        }
+
+        // Pre-exit PiP / move existing task to VD before delivering the VIEW deep link.
+        var existing = runCatching { taskInfoForPackage(nextPkg) }.getOrNull()
+        if (existing != null) {
+            if (existing.windowingMode == WINDOWING_MODE_PINNED || existing.windowingMode == WINDOWING_MODE_FREEFORM) {
+                existing = exitPipBeforeMove(component, nextPkg, existing) ?: existing
+            }
+            if (existing.displayId != displayId) {
+                exec("am", "display", "move-stack", existing.taskId.toString(), displayId.toString())
+                runCatching { Thread.sleep(APP_SWITCH_SETTLE_MS) }
+            }
+        }
+
+        // Direct argv exec (no /bin/sh interpolation): immune to shell metacharacters.
+        // For Google Maps, target the explicit MapsActivity component with CLEAR_TOP so Android 16's
+        // locked Keyguard on Display 0 doesn't swallow the trampoline google.navigation: intent.
+        val isGoogleMaps = nextPkg == "com.google.android.apps.maps"
+        var navRc = if (isGoogleMaps) {
+            exec(
+                "am", "start",
+                "--display", displayId.toString(),
+                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
+                "-a", "android.intent.action.VIEW",
+                "-d", uri,
+                "-n", component,
+                "-f", "0x14000000", // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TOP
+            )
+        } else {
+            exec(
+                "am", "start",
+                "--display", displayId.toString(),
+                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
+                "-a", "android.intent.action.VIEW",
+                "-d", uri,
+                "-p", nextPkg,
+                "-f", "0x10000000", // FLAG_ACTIVITY_NEW_TASK
+            )
+        }
+        if (isGoogleMaps && navRc != 0) {
+            navRc = exec(
+                "am", "start",
+                "--display", displayId.toString(),
+                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
+                "-a", "android.intent.action.VIEW",
+                "-d", uri,
+                "-p", nextPkg,
+                "-f", "0x14000000",
+            )
+        }
+
+        var landed: TaskWindowInfo? = null
+        val pollAttempts = if (existing == null) COLD_START_POLL_ATTEMPTS else 3
+        repeat(pollAttempts) {
+            runCatching { Thread.sleep(COLD_START_POLL_MS) }
+            landed = runCatching { taskInfoForPackage(nextPkg) }.getOrNull()
+            if (landed?.displayId == displayId) return@repeat
+        }
+        val task = landed
+        if (task != null) {
+            if (task.displayId != displayId) {
+                val moveRc = exec("am", "display", "move-stack", task.taskId.toString(), displayId.toString())
+                Log.i(TAG, "navigate: task ${task.taskId} ($nextPkg) landed on display ${task.displayId} -> moved to $displayId (rc=$moveRc)")
+            }
+            val settled = runCatching { taskInfoForPackage(nextPkg) }.getOrNull() ?: task
+            enforceFullscreenBoundsOnly(settled.taskId, displayId, settled)
+        }
+
+        lastComponent = component
+        promotedAtMs = android.os.SystemClock.uptimeMillis()
+        hadNonEmptyFrame = false
+        consecutiveEmptyFrames = 0
+        latestJpeg = null
+        capturing = true
+        startHeartbeat()
+        if (blankMainPanel) {
+            setMainDisplayPower(false)
+            startPanelOffRetries()
+        } else {
+            stopPanelOffRetries()
+        }
+        Log.i(
+            TAG,
+            "navigate: launched $nextPkg on display $displayId (rc=$navRc, blankMainPanel=$blankMainPanel, " +
+                "landedTask=${task?.taskId}, landedDisplay=${task?.displayId})",
+        )
+    }
+
+    /**
+     * Allowlisted fallback stop for an active navigation app (`com.google.android.apps.maps` or
+     * `com.waze`) when no clean notification "Exit navigation" action is available.
+     */
+    private fun stopNavApp(pkg: String) {
+        if (pkg !in STOP_NAV_ALLOWED_PACKAGES) {
+            Log.w(TAG, "stop-nav: rejected package $pkg")
+            return
+        }
+        cancelPendingMapsRecenter()
+        if (lastComponent?.substringBefore('/') == pkg) {
+            capturing = false
+            hadNonEmptyFrame = false
+            consecutiveEmptyFrames = 0
+            lastComponent = null
+            latestJpeg = null
+            stopPanelOffRetries()
+            stopHeartbeat()
+            releaseDashWakeLock()
+        }
+        val rc = runCatching { exec("am", "force-stop", pkg) }.getOrDefault(-1)
+        Log.i(TAG, "stop-nav: force-stopped $pkg (rc=$rc)")
+    }
+
+    /**
+     * Injects a smooth 2-finger pinch-in (Zoom Out / "peek ahead") exclusively onto the trusted
+     * VirtualDisplay (`displayId`) so Google Maps / Waze zooms out cleanly without touching phone
+     * Display 0, letting the nav app auto-recenter seconds later.
+     */
+    private fun zoomOutOnVirtualDisplay() {
+        val targetDisplayId = displayId
+        if (!capturing || targetDisplayId <= Display.DEFAULT_DISPLAY) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastZoomOutAtMs < ZOOM_OUT_COOLDOWN_MS) return
+        lastZoomOutAtMs = now
+        val w = virtualWidth.toFloat()
+        val h = virtualHeight.toFloat()
+        val isGoogleMaps = lastComponent?.substringBefore('/') == "com.google.android.apps.maps"
+        Thread({
+            synchronized(zoomLock) {
+                injectPinchZoomOut(targetDisplayId, w, h)
+            }
+            if (isGoogleMaps) {
+                scheduleMapsAutoRecenter(targetDisplayId, w, h)
+            }
+        }, "pillion-zoom-out").apply { isDaemon = true; start() }
+    }
+
+    /**
+     * Google Maps stays in free-browse mode after a pinch zoom even while riding (unlike Waze,
+     * which auto-recenters natively). Schedule a single pixel-verified tap on `"Recentralizar"`
+     * after [MAPS_RECENTER_DELAY_MS] (resetting on repeated `▲▲` taps and cancelled on exit).
+     */
+    private fun scheduleMapsAutoRecenter(targetDisplayId: Int, w: Float, h: Float) {
+        cancelPendingMapsRecenter()
+        val seq = ++mapsRecenterSeq
+        val timer = Thread({
+            try {
+                Thread.sleep(MAPS_RECENTER_DELAY_MS)
+            } catch (_: InterruptedException) {
+                return@Thread
+            }
+            if (seq != mapsRecenterSeq) return@Thread
+            if (!capturing || displayId != targetDisplayId) return@Thread
+            if (lastComponent?.substringBefore('/') != "com.google.android.apps.maps") return@Thread
+            synchronized(zoomLock) {
+                if (seq != mapsRecenterSeq || !capturing || displayId != targetDisplayId) return@synchronized
+                injectTap(targetDisplayId, w * MAPS_RECENTER_X_FRACTION, h * MAPS_RECENTER_Y_FRACTION)
+            }
+        }, "pillion-maps-recenter").apply { isDaemon = true }
+        mapsRecenterTimer = timer
+        timer.start()
+    }
+
+    private fun cancelPendingMapsRecenter() {
+        mapsRecenterSeq++
+        mapsRecenterTimer?.interrupt()
+        mapsRecenterTimer = null
+    }
+
+    private fun injectTap(targetDisplayId: Int, x: Float, y: Float) {
+        val input = inputService
+        val inject = injectInputEventMethod
+        val setDisplay = setEventDisplayIdMethod
+        if (input == null || inject == null || setDisplay == null) {
+            Log.w(TAG, "recenter: IInputManager/setDisplayId unavailable")
+            return
+        }
+        val prop = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val coord = MotionEvent.PointerCoords().apply {
+            this.x = x
+            this.y = y
+            pressure = 1.0f
+            size = 1.0f
+        }
+        val props = arrayOf(prop)
+        val coords = arrayOf(coord)
+
+        fun send(downTime: Long, eventTime: Long, action: Int) {
+            val ev = MotionEvent.obtain(
+                downTime, eventTime, action, 1, props, coords,
+                0, 0, 1.0f, 1.0f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+            )
+            try {
+                setDisplay.invoke(ev, targetDisplayId)
+                inject.invoke(input, ev, INJECT_INPUT_EVENT_MODE_ASYNC)
+            } finally {
+                ev.recycle()
+            }
+        }
+
+        runCatching {
+            val downTime = android.os.SystemClock.uptimeMillis()
+            send(downTime, downTime, MotionEvent.ACTION_DOWN)
+            Thread.sleep(24L)
+            send(downTime, downTime + 24L, MotionEvent.ACTION_UP)
+            Log.i(TAG, "recenter: tapped Google Maps Recentralizar on display $targetDisplayId at (${x.toInt()}, ${y.toInt()})")
+        }.onFailure { err ->
+            Log.w(TAG, "recenter: tap injection failed: ${reason(err)}")
+        }
+    }
+
+    private fun injectPinchZoomOut(targetDisplayId: Int, w: Float, h: Float) {
+        val input = inputService
+        val inject = injectInputEventMethod
+        val setDisplay = setEventDisplayIdMethod
+        if (input == null || inject == null || setDisplay == null) {
+            Log.w(TAG, "zoom-out: IInputManager/setDisplayId unavailable")
+            return
+        }
+        if (!capturing || displayId != targetDisplayId) return
+
+        val cx = w * 0.50f
+        val cy = h * 0.52f
+        val dxStart = w * 0.24f
+        val dyStart = h * 0.14f
+        val dxEnd = w * 0.06f
+        val dyEnd = h * 0.035f
+
+        val prop0 = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val prop1 = MotionEvent.PointerProperties().apply {
+            id = 1
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val props1 = arrayOf(prop0)
+        val props2 = arrayOf(prop0, prop1)
+
+        fun coords(x: Float, y: Float) = MotionEvent.PointerCoords().apply {
+            this.x = x
+            this.y = y
+            pressure = 1.0f
+            size = 1.0f
+        }
+
+        fun sendEvent(
+            downTime: Long,
+            eventTime: Long,
+            action: Int,
+            props: Array<MotionEvent.PointerProperties>,
+            pointerCoords: Array<MotionEvent.PointerCoords>,
+        ) {
+            val ev = MotionEvent.obtain(
+                downTime,
+                eventTime,
+                action,
+                props.size,
+                props,
+                pointerCoords,
+                0,
+                0,
+                1.0f,
+                1.0f,
+                0,
+                0,
+                InputDevice.SOURCE_TOUCHSCREEN,
+                0,
+            )
+            try {
+                setDisplay.invoke(ev, targetDisplayId)
+                inject.invoke(input, ev, INJECT_INPUT_EVENT_MODE_ASYNC)
+            } finally {
+                ev.recycle()
+            }
+        }
+
+        runCatching {
+            val downTime = android.os.SystemClock.uptimeMillis()
+            val start0 = coords(cx - dxStart, cy - dyStart)
+            val start1 = coords(cx + dxStart, cy + dyStart)
+            sendEvent(downTime, downTime, MotionEvent.ACTION_DOWN, props1, arrayOf(start0))
+            sendEvent(
+                downTime,
+                downTime + 8L,
+                MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                props2,
+                arrayOf(start0, start1),
+            )
+
+            for (step in 1..ZOOM_OUT_STEPS) {
+                Thread.sleep(ZOOM_OUT_STEP_DELAY_MS)
+                val linear = step.toFloat() / ZOOM_OUT_STEPS.toFloat()
+                // Ease-out curve for crisp, natural zoom without harsh fling velocity at lift.
+                val eased = 1f - (1f - linear) * (1f - linear)
+                val dx = dxStart + (dxEnd - dxStart) * eased
+                val dy = dyStart + (dyEnd - dyStart) * eased
+                val now = android.os.SystemClock.uptimeMillis()
+                sendEvent(
+                    downTime,
+                    now,
+                    MotionEvent.ACTION_MOVE,
+                    props2,
+                    arrayOf(coords(cx - dx, cy - dy), coords(cx + dx, cy + dy)),
+                )
+            }
+
+            // Brief settle pause before lifting fingers prevents unwanted map fling inertia.
+            Thread.sleep(ZOOM_OUT_SETTLE_MS)
+            val end0 = coords(cx - dxEnd, cy - dyEnd)
+            val end1 = coords(cx + dxEnd, cy + dyEnd)
+            val upTime = android.os.SystemClock.uptimeMillis()
+            sendEvent(
+                downTime,
+                upTime,
+                MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                props2,
+                arrayOf(end0, end1),
+            )
+            sendEvent(downTime, upTime + 8L, MotionEvent.ACTION_UP, props1, arrayOf(end0))
+            Log.i(TAG, "zoom-out: injected 2-finger pinch on display $targetDisplayId (${w.toInt()}x${h.toInt()})")
+        }.onFailure { err ->
+            Log.w(TAG, "zoom-out: pinch injection failed: ${reason(err)}")
+        }
+    }
+
+    /** Enforces fullscreen windowing mode & VD bounds without re-firing a launcher MAIN intent. */
+    private fun enforceFullscreenBoundsOnly(
+        taskId: Int,
+        target: Int,
+        info: TaskWindowInfo?,
+    ) {
+        val wmRc = runCatching {
+            exec("am", "task", "set-windowing-mode", taskId.toString(), WINDOWING_MODE_FULLSCREEN.toString())
+        }.getOrDefault(-1)
+        val needsBoundsReset = info == null ||
+            info.windowingMode != WINDOWING_MODE_FULLSCREEN ||
+            info.bounds == null ||
+            info.bounds.left != 0 ||
+            info.bounds.top != 0 ||
+            info.bounds.width() != virtualWidth ||
+            info.bounds.height() != virtualHeight
+        var clearRc = false
+        var resizeRc = -1
+        if (needsBoundsReset) {
+            clearRc = clearTaskOverrideBounds(taskId)
+            resizeRc = runCatching {
+                exec(
+                    "am", "task", "resize", taskId.toString(),
+                    "0", "0", virtualWidth.toString(), virtualHeight.toString(),
+                )
+            }.getOrDefault(-1)
+        }
+        Log.i(
+            TAG,
+            "navigate: enforceFullscreenBoundsOnly task=$taskId display=$target wmRc=$wmRc " +
+                "needsBoundsReset=$needsBoundsReset clearBounds=$clearRc resizeRc=$resizeRc",
+        )
+    }
+
+    private val inputService: Any? by lazy {
+        runCatching {
+            val binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String::class.java).invoke(null, "input")
+            val stub = Class.forName("android.hardware.input.IInputManager\$Stub")
+            stub.methods.first { it.name == "asInterface" }.invoke(null, binder)
+        }.onFailure { Log.w(TAG, "zoom-out: no IInputManager: ${reason(it)}") }.getOrNull()
+    }
+
+    private val injectInputEventMethod: java.lang.reflect.Method? by lazy {
+        inputService?.javaClass?.methods?.firstOrNull {
+            it.name == "injectInputEvent" &&
+                it.parameterTypes.size == 2 &&
+                it.parameterTypes[0] == InputEvent::class.java &&
+                it.parameterTypes[1] == Int::class.javaPrimitiveType
+        }
+    }
+
+    private val setEventDisplayIdMethod: java.lang.reflect.Method? by lazy {
+        runCatching {
+            InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+        }.onFailure { Log.w(TAG, "zoom-out: InputEvent.setDisplayId unavailable: ${reason(it)}") }.getOrNull()
     }
 
     /** Turn off the phone's physical panel when the user locks the phone during a KEEP_PANEL session. */
@@ -1374,6 +1821,7 @@ object DashServer {
      *  would otherwise outlive the app). */
     private fun shutdown() {
         Log.i(TAG, "shutdown requested; releasing display and exiting (capturing=$capturing, lastComponent=$lastComponent)")
+        cancelPendingMapsRecenter()
         if (capturing || lastComponent != null) {
             runCatching { demoteApp() }
         } else {
@@ -1388,6 +1836,7 @@ object DashServer {
 
     /** Move the app back to the phone and stop encoding (phone unlocked). */
     private fun demoteApp() {
+        cancelPendingMapsRecenter()
         capturing = false
         hadNonEmptyFrame = false
         consecutiveEmptyFrames = 0

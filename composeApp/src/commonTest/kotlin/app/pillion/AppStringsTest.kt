@@ -67,6 +67,14 @@ class AppStringsTest {
                 s.roadBarBatteryLowPrefix,
                 s.roadBarPhoneWarmPrefix,
                 s.roadBarPhoneHotPrefix,
+                s.roadBarGoingHome,
+                s.roadBarGoingWork,
+                s.roadBarHomeNotSet,
+                s.roadBarWorkNotSet,
+                s.roadBarRouteStopped,
+                s.roadBarPeekAhead,
+                s.roadBarLiveMapOff,
+                s.roadBarAppMissingPrefix,
             ).forEach { text ->
                 assertTrue(text.isNotBlank())
                 assertFalse(text.any { it.isHighSurrogate() || it.isLowSurrogate() })
@@ -112,12 +120,22 @@ class AppStringsTest {
         assertNotEquals(StringsEn.settingsBtPromptTestBtn, StringsPtBr.settingsBtPromptTestBtn)
         assertNotEquals(StringsEn.tftLiveMapLoadingWait, StringsPtBr.tftLiveMapLoadingWait)
         assertNotEquals(StringsEn.tftLiveMapMediaShortcuts, StringsPtBr.tftLiveMapMediaShortcuts)
+        assertNotEquals(StringsEn.settingsShortcutsSection, StringsPtBr.settingsShortcutsSection)
+        assertNotEquals(StringsEn.settingsShortcutsIntro, StringsPtBr.settingsShortcutsIntro)
+        assertNotEquals(StringsEn.tftShortcutGoingHome, StringsPtBr.tftShortcutGoingHome)
+        assertNotEquals(StringsEn.tftShortcutGoingWork, StringsPtBr.tftShortcutGoingWork)
+        assertNotEquals(StringsEn.tftRouteStoppedTitle, StringsPtBr.tftRouteStoppedTitle)
+        assertNotEquals(StringsEn.roadBarPeekAhead, StringsPtBr.roadBarPeekAhead)
+        assertNotEquals(StringsEn.previewBtnMenu54, StringsPtBr.previewBtnMenu54)
+        assertNotEquals(StringsEn.settingsShortcutsUseCurrentLocCd, StringsPtBr.settingsShortcutsUseCurrentLocCd)
+        assertNotEquals(StringsEn.settingsShortcutsSearching, StringsPtBr.settingsShortcutsSearching)
 
-        val bannedJargon = listOf("WakeLock", "TFT", "TBT", "Open-Meteo", "logcat")
+        val bannedJargon = listOf("WakeLock", "TFT", "TBT", "Open-Meteo", "logcat", "ADB", "deep link", "svc=")
         listOf(StringsEn, StringsPtBr).forEach { s ->
             // Cockpit label preserved & Open-Meteo CC BY 4.0 attribution kept in About/Licenses
             assertEquals("Cockpit", s.homeCockpitLabel)
             assertTrue(s.licenseDialogThirdPartyBody.contains("Open-Meteo.com (CC BY 4.0)"))
+            assertTrue(s.licenseDialogThirdPartyBody.contains("Photon / OpenStreetMap (ODbL)"))
             assertFalse(s.tftBtLive.contains("BT", ignoreCase = true))
             assertFalse(s.tftBtWait.contains("BT", ignoreCase = true))
 
@@ -150,6 +168,20 @@ class AppStringsTest {
                 s.settingsBtPromptSub,
                 s.settingsWeatherTitle,
                 s.settingsWeatherSub,
+                s.settingsShortcutsSection,
+                s.settingsShortcutsIntro,
+                s.settingsShortcutsNavAppLabel,
+                s.settingsShortcutsHomeLabel,
+                s.settingsShortcutsWorkLabel,
+                s.settingsShortcutsAddressPlaceholder,
+                s.settingsShortcutsSavedHint,
+                s.tftShortcutGoingHome,
+                s.tftShortcutGoingWork,
+                s.tftShortcutHomeNotSetTitle,
+                s.tftShortcutWorkNotSetTitle,
+                s.tftShortcutNotSetSubtitle,
+                s.tftRouteStoppedTitle,
+                s.tftRouteStoppedSubtitle,
                 s.settingsShareLogsSub,
                 s.previewTbtLabel,
                 s.previewBatterySpeedLabel,

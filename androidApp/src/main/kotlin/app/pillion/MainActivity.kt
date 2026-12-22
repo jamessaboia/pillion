@@ -26,6 +26,7 @@ import app.pillion.android.DashHelper
 import app.pillion.android.DiagnosticLogs
 import app.pillion.android.GitHubUpdateChecker
 import app.pillion.android.SdlMirrorController
+import app.pillion.android.XmaxAddressLookup
 import app.pillion.android.XmaxBatteryMonitor
 import app.pillion.android.XmaxBluetoothPromptReceiver
 import app.pillion.android.XmaxDashRenderer
@@ -151,7 +152,11 @@ class MainActivity : ComponentActivity() {
             onAccessChanged = { xmaxMediaAccessGranted.value = it },
         )
         previewMediaBridge = mediaBridge
-        val previewActionExecutor = AndroidXmaxActionExecutor(applicationContext, mediaBridge)
+        val previewActionExecutor = AndroidXmaxActionExecutor(
+            context = applicationContext,
+            mediaBridge = mediaBridge,
+            settingsStore = settingsStore,
+        )
         previewBatteryMonitor = XmaxBatteryMonitor(applicationContext) {
             xmaxPreviewBattery.value = it
         }
@@ -199,6 +204,8 @@ class MainActivity : ComponentActivity() {
                 onOpenBusyChannelSettings = { openBusyChannelAppSettings(streetCrossInstalled) },
                 weatherLocationGranted = weatherLocationGranted,
                 onRequestLocationPermission = ::requestWeatherLocationPermission,
+                onSearchAddress = { query -> XmaxAddressLookup.search(applicationContext, query) },
+                onResolveCurrentLocation = { XmaxAddressLookup.resolveCurrentLocation(applicationContext) },
                 onTestBtPrompt = ::testBtPromptNotification,
                 onShareLogs = { DiagnosticLogs.share(this) },
                 wifiLink = wifiLink,

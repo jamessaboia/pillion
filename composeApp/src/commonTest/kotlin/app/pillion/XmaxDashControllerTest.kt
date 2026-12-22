@@ -25,7 +25,10 @@ import app.pillion.core.xmax.XmaxMenuItem
 import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
+import app.pillion.core.xmax.XmaxShortcutDestination
+import app.pillion.core.xmax.XmaxShortcutOutcome
 import app.pillion.core.xmax.XmaxSpotifyAction
+import app.pillion.core.xmax.XmaxStopRouteOutcome
 import app.pillion.core.xmax.buildVehicleSpeedPayload
 import app.pillion.core.xmax.defaultXmaxMenuItems
 import app.pillion.core.xmax.parseVehicleSpeed
@@ -356,8 +359,6 @@ class XmaxDashControllerTest {
         listOf(
             ServiceType.APP_START_ROUTE_REQUEST,
             ServiceType.APP_SKIP_NEXT_WAYPOINT_REQUEST,
-            ServiceType.APP_GO_HOME_REQUEST,
-            ServiceType.APP_GO_OFFICE_REQUEST,
         ).forEach { svc ->
             clock += 100L
             controller.onInboundFrame(frame(svc))
@@ -578,12 +579,14 @@ class XmaxDashControllerTest {
         assertTrue(spotifyCalls.isEmpty())
         assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
 
-        // Load a playing Spotify track -> ▲ skips immediately and flashes svc=3 roadBarText
+        // Load a playing Spotify track -> single ▲ (after debounce) skips and flashes svc=3 roadBarText
         controller.updateNowPlaying(XmaxNowPlaying(title = "Blinding Lights", artist = "The Weeknd", isPlaying = true))
         assertEquals("Blinding Lights - The Weeknd", controller.roadBarText.value)
 
         clock += 600L
         controller.onUpPressed()
+        assertTrue(spotifyCalls.isEmpty()) // waiting debounce for ▲▲ peek-ahead
+        scheduler.runAll()
         assertEquals(listOf(XmaxSpotifyAction.NEXT), spotifyCalls)
         assertEquals(StringsPtBr.roadBarNextTrack, controller.roadBarText.value)
         assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
@@ -655,9 +658,10 @@ class XmaxDashControllerTest {
         // Initial track attachment does not override active Maps TBT
         assertEquals("400 m · Av. Brasil", controller.roadBarText.value)
 
-        // 1) Manual skip via ▲ shows ">> Próxima faixa", then 3 s new track name, then restores Maps road
+        // 1) Manual skip via single ▲ (after debounce) shows ">> Próxima faixa", then 3 s new track name, then restores Maps road
         clock += 500L
         controller.onUpPressed()
+        scheduler.runAll()
         assertEquals(StringsPtBr.roadBarNextTrack, controller.roadBarText.value)
 
         controller.updateNowPlaying(XmaxNowPlaying(title = "Track Two", artist = "Artist B", isPlaying = true))
@@ -923,6 +927,199 @@ class XmaxDashControllerTest {
         assertEquals("! Phone warm 43C", enController.roadBarText.value)
         enController.updateBattery(XmaxPhoneBattery(percent = 64, isCharging = true, temperatureTenthsC = 468))
         assertEquals("! HEAT ALERT 46C", enController.roadBarText.value)
+    }
+
+    @Test
+    fun selectShortcuts53And54LaunchHomeAndWorkRoutesAndHandleWarningsCleanly() {
+        var now = 2_000L
+        val launched = mutableListOf<XmaxShortcutDestination>()
+        var failMissingAddress = false
+        val executor = object : XmaxActionExecutor {
+            override fun execute(item: XmaxMenuItem, state: XmaxDashState) =
+                XmaxActionOutcome.Success(item.label.uppercase(), "")
+
+            override fun navigateToShortcut(
+                destination: XmaxShortcutDestination,
+                state: XmaxDashState,
+            ): XmaxShortcutOutcome {
+                launched += destination
+                if (failMissingAddress) {
+                    return XmaxShortcutOutcome.Warning(
+                        title = StringsPtBr.tftShortcutHomeNotSetTitle,
+                        subtitle = StringsPtBr.tftShortcutNotSetSubtitle,
+                        roadBarFlash = StringsPtBr.roadBarHomeNotSet,
+                    )
+                }
+                return when (destination) {
+                    XmaxShortcutDestination.HOME -> XmaxShortcutOutcome.Started(
+                        appId = XmaxAppId.WAZE,
+                        title = StringsPtBr.tftShortcutGoingHome,
+                        subtitle = "Waze",
+                        roadBarFlash = StringsPtBr.roadBarGoingHome,
+                    )
+                    XmaxShortcutDestination.WORK -> XmaxShortcutOutcome.Started(
+                        appId = XmaxAppId.GOOGLE_MAPS,
+                        title = StringsPtBr.tftShortcutGoingWork,
+                        subtitle = "Google Maps",
+                        roadBarFlash = StringsPtBr.roadBarGoingWork,
+                    )
+                }
+            }
+        }
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE, PKG_SPOTIFY), StringsPtBr),
+            initialLiveMapReady = false,
+            actionExecutor = executor,
+            stringsProvider = { StringsPtBr },
+            nowMs = { now },
+            scheduleDelayed = { _, _ -> {} },
+        )
+
+        // When Live Map is off -> shows clear warning & stays in LAUNCHER
+        controller.simulateNativeMenuCommand(ServiceType.APP_GO_HOME_REQUEST)
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+        assertEquals(StringsPtBr.tftLiveMapOffTitle, controller.state.value.activeFeedback?.title)
+        assertEquals(StringsPtBr.roadBarLiveMapOff, controller.roadBarText.value)
+        assertTrue(launched.isEmpty())
+
+        // Enable Live Map -> svc=53 launches Home in Waze & focuses Waze
+        controller.setLiveMapReady(true)
+        controller.simulateNativeMenuCommand(ServiceType.APP_GO_HOME_REQUEST)
+        assertEquals(listOf(XmaxShortcutDestination.HOME), launched)
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+        assertEquals(XmaxAppId.WAZE, controller.state.value.activeLiveMapApp)
+        assertEquals(XmaxAppId.WAZE, controller.state.value.selectedItem?.id)
+        assertEquals(StringsPtBr.tftShortcutGoingHome, controller.state.value.activeFeedback?.title)
+        assertEquals(StringsPtBr.roadBarGoingHome, controller.roadBarText.value)
+
+        // Missing address warning while already in LIVE_MAP flashes svc=3 without kicking off the map
+        failMissingAddress = true
+        controller.simulateNativeMenuCommand(ServiceType.APP_GO_HOME_REQUEST)
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+        assertEquals(StringsPtBr.roadBarHomeNotSet, controller.roadBarText.value)
+
+        // svc=54 launches Work in Google Maps
+        failMissingAddress = false
+        controller.simulateNativeMenuCommand(ServiceType.APP_GO_OFFICE_REQUEST)
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+        assertEquals(XmaxAppId.GOOGLE_MAPS, controller.state.value.activeLiveMapApp)
+        assertEquals(StringsPtBr.tftShortcutGoingWork, controller.state.value.activeFeedback?.title)
+        assertEquals(StringsPtBr.roadBarGoingWork, controller.roadBarText.value)
+    }
+
+    @Test
+    fun select49StopsActiveRouteAndIsIdempotentWhenIdleInLauncher() {
+        var now = 3_000L
+        var stopCalls = 0
+        var manualExits = 0
+        val executor = object : XmaxActionExecutor {
+            override fun execute(item: XmaxMenuItem, state: XmaxDashState) =
+                XmaxActionOutcome.Success(item.label.uppercase(), "")
+
+            override fun stopActiveRoute(state: XmaxDashState): XmaxStopRouteOutcome {
+                stopCalls++
+                return if (state.deckMode == XmaxDeckMode.LIVE_MAP || state.navGuidance != null) {
+                    XmaxStopRouteOutcome.Stopped(
+                        title = StringsPtBr.tftRouteStoppedTitle,
+                        subtitle = StringsPtBr.tftRouteStoppedSubtitle,
+                        roadBarFlash = StringsPtBr.roadBarRouteStopped,
+                    )
+                } else {
+                    XmaxStopRouteOutcome.NoActiveRoute
+                }
+            }
+        }
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE, PKG_SPOTIFY), StringsPtBr),
+            initialLiveMapReady = true,
+            actionExecutor = executor,
+            stringsProvider = { StringsPtBr },
+            nowMs = { now },
+            scheduleDelayed = { _, _ -> {} },
+            onManualLiveMapExit = { manualExits++ },
+        )
+
+        // Idle in LAUNCHER -> svc=49 is safe no-op (no accidental Spotify/Maps launch)
+        controller.simulateNativeMenuCommand(ServiceType.APP_STOP_ROUTE_REQUEST)
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+        assertEquals(0, manualExits)
+
+        // Active route in LIVE_MAP -> svc=49 stops route, returns to LAUNCHER with Hero + svc=3 feedback
+        assertTrue(controller.autoEnterLiveMap(XmaxAppId.GOOGLE_MAPS))
+        controller.simulateNativeMenuCommand(ServiceType.APP_STOP_ROUTE_REQUEST)
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+        assertEquals(null, controller.state.value.activeLiveMapApp)
+        assertEquals(StringsPtBr.tftRouteStoppedTitle, controller.state.value.activeFeedback?.title)
+        assertEquals(StringsPtBr.roadBarRouteStopped, controller.roadBarText.value)
+        assertEquals(1, manualExits)
+
+        // Pressing svc=49 a second time (Yamahas open submenu) stays safely in LAUNCHER
+        controller.simulateNativeMenuCommand(ServiceType.APP_STOP_ROUTE_REQUEST)
+        assertEquals(XmaxDeckMode.LAUNCHER, controller.state.value.deckMode)
+        assertEquals(1, manualExits)
+        assertTrue(stopCalls >= 2)
+    }
+
+    @Test
+    fun doubleUpInLiveMapTriggersPeekAheadZoomOutWithoutSkippingSpotifyWhileSingleUpSkipsAfterDebounce() {
+        var now = 5_000L
+        val scheduler = FakeScheduler()
+        val spotifyActions = mutableListOf<XmaxSpotifyAction>()
+        var zoomOutCount = 0
+        val executor = object : XmaxActionExecutor {
+            override fun execute(item: XmaxMenuItem, state: XmaxDashState) =
+                XmaxActionOutcome.Success(item.label.uppercase(), "")
+
+            override fun executeSpotifyAction(action: XmaxSpotifyAction, state: XmaxDashState): XmaxActionOutcome {
+                spotifyActions += action
+                return XmaxActionOutcome.Success("OK", "")
+            }
+
+            override fun zoomOutLiveMap(state: XmaxDashState): XmaxActionOutcome {
+                zoomOutCount++
+                return XmaxActionOutcome.Success(StringsPtBr.roadBarPeekAhead, "")
+            }
+        }
+        val controller = XmaxDashController(
+            initialItems = defaultXmaxMenuItems(setOf(PKG_GOOGLE_MAPS, PKG_WAZE, PKG_SPOTIFY), StringsPtBr),
+            initialLiveMapReady = true,
+            actionExecutor = executor,
+            stringsProvider = { StringsPtBr },
+            nowMs = { now },
+            scheduleDelayed = scheduler::schedule,
+        )
+        controller.updateNowPlaying(XmaxNowPlaying(title = "Song A", artist = "Artist", isPlaying = true))
+        assertTrue(controller.autoEnterLiveMap(XmaxAppId.GOOGLE_MAPS))
+
+        // Rapid ▲▲ (180 ms) -> triggers zoom out immediately, cancels Next Track, flashes svc=3, stays in LIVE_MAP
+        controller.onUpPressed()
+        now += 180L
+        controller.onUpPressed()
+        assertEquals(1, zoomOutCount)
+        assertTrue(spotifyActions.isEmpty())
+        assertEquals(XmaxDeckMode.LIVE_MAP, controller.state.value.deckMode)
+        assertEquals(StringsPtBr.roadBarPeekAhead, controller.roadBarText.value)
+        // Expiring scheduled callbacks confirms Next Track stayed cancelled and flash restores song bar
+        scheduler.runAll()
+        assertTrue(spotifyActions.isEmpty())
+        assertEquals("Song A - Artist", controller.roadBarText.value)
+
+        // Single ▲ -> waits debounce, then fires Spotify Next Track
+        now += 600L
+        controller.onUpPressed()
+        assertTrue(spotifyActions.isEmpty())
+        scheduler.runAll()
+        assertEquals(listOf(XmaxSpotifyAction.NEXT), spotifyActions)
+        assertEquals(1, zoomOutCount)
+
+        // Also works with NO Spotify playing (nowPlaying == null)
+        controller.updateNowPlaying(null)
+        now += 600L
+        controller.onUpPressed()
+        now += 150L
+        controller.onUpPressed()
+        assertEquals(2, zoomOutCount)
+        assertEquals(StringsPtBr.roadBarPeekAhead, controller.roadBarText.value)
     }
 
     private fun buildHandshakeInbound(): ByteArray {

@@ -75,6 +75,11 @@ class XmaxDashController(
     private var pendingSpotifyDownAtMs: Long? = null
     private var pendingSpotifyDownCancel: (() -> Unit)? = null
 
+    private val liveMapUpLock = Any()
+    private var pendingLiveMapUpSeq: Long = 0L
+    private var pendingLiveMapUpAtMs: Long? = null
+    private var pendingLiveMapUpCancel: (() -> Unit)? = null
+
     private val roadBarFlashLock = Any()
     private var roadBarFlashSeq: Long = 0L
     private var roadBarFlashText: String? = null
@@ -104,11 +109,13 @@ class XmaxDashController(
             ServiceType.APP_MAP_ZOOM_IN_REQUEST -> onUpPressed()
             ServiceType.APP_MAP_ZOOM_OUT_REQUEST -> onDownPressed()
             ServiceType.APP_STOP_ROUTE_REQUEST -> confirmSelected(source = SOURCE_SELECT_49)
+            ServiceType.APP_GO_HOME_REQUEST ->
+                triggerNavigationShortcut(XmaxShortcutDestination.HOME, source = SOURCE_SELECT_53)
+            ServiceType.APP_GO_OFFICE_REQUEST ->
+                triggerNavigationShortcut(XmaxShortcutDestination.WORK, source = SOURCE_SELECT_54)
             ServiceType.MCU_VEHICLE_SPEED_UPDATE -> onVehicleSpeedFrame(frame.payload)
             ServiceType.APP_START_ROUTE_REQUEST,
-            ServiceType.APP_SKIP_NEXT_WAYPOINT_REQUEST,
-            ServiceType.APP_GO_HOME_REQUEST,
-            ServiceType.APP_GO_OFFICE_REQUEST -> onOtherNativeSelectCommand(frame.serviceType)
+            ServiceType.APP_SKIP_NEXT_WAYPOINT_REQUEST -> onOtherNativeSelectCommand(frame.serviceType)
             else -> Unit
         }
     }
@@ -117,8 +124,11 @@ class XmaxDashController(
      * Handles physical/simulated Up (`svc=51`):
      * - `LAUNCHER`: 1-click confirm/open focused item immediately.
      * - `SPOTIFY_DECK`: 1-click Next Track immediately (cancels any pending single-down debounce).
-     * - `LIVE_MAP`: 1-click Next Track when Spotify has a track loaded (`nowPlaying != null`),
-     *   flashing confirmation on Yamaha's native `svc=3` bar without covering the map.
+     * - `LIVE_MAP`:
+     *   - 1 click triggers Spotify Next Track after [spotifyBackDoubleTapWindowMs] when
+     *     `nowPlaying != null`, flashing confirmation on Yamaha's native `svc=3` bar.
+     *   - 2 rapid clicks (`▲▲` ≤ [spotifyBackDoubleTapWindowMs]) cancel Next Track and trigger a
+     *     temporary Zoom Out ("peek ahead") on Google Maps / Waze, working even without Spotify.
      */
     fun onUpPressed() {
         val now = nowMs()
@@ -126,9 +136,12 @@ class XmaxDashController(
         logButtonCadence(ServiceType.APP_MAP_ZOOM_IN_REQUEST, now, current.deckMode)
 
         when (current.deckMode) {
-            XmaxDeckMode.LAUNCHER -> confirmSelected(source = SOURCE_UP_CONFIRM)
+            XmaxDeckMode.LAUNCHER -> {
+                cancelPendingGestures()
+                confirmSelected(source = SOURCE_UP_CONFIRM)
+            }
             XmaxDeckMode.SPOTIFY_DECK -> {
-                cancelPendingSpotifyDown()
+                cancelPendingGestures()
                 executeSpotifyAction(
                     action = XmaxSpotifyAction.NEXT,
                     stateSnapshot = current,
@@ -138,13 +151,7 @@ class XmaxDashController(
             }
             XmaxDeckMode.LIVE_MAP -> {
                 cancelPendingSpotifyDown()
-                if (current.nowPlaying != null) {
-                    executeLiveMapSpotifyAction(
-                        action = XmaxSpotifyAction.NEXT,
-                        stateSnapshot = current,
-                        source = SOURCE_UP_DIRECT,
-                    )
-                }
+                handleLiveMapUpPress(now)
             }
         }
     }
@@ -185,34 +192,191 @@ class XmaxDashController(
 
     /**
      * Handles Select (`svc=49`) or `LAUNCHER` 1-click `▲` confirmation:
-     * - `LAUNCHER`:
-     *   - `SOURCE_UP_CONFIRM` (`▲`): opens focused item (Spotify → `SPOTIFY_DECK`; Maps/Waze → `LIVE_MAP`).
-     *   - `SOURCE_SELECT_49` (`svc=49`): safe 1-way no-op in `LAUNCHER` (prevents accidental
-     *     double-toggles when Yamaha's native "Parar navegação" menu stays open after returning).
-     * - `SPOTIFY_DECK`: returns to `LAUNCHER` focused on Spotify.
-     * - `LIVE_MAP`: returns immediately to `LAUNCHER` (preserving `activeLiveMapApp` for quick resume).
+     * - `SOURCE_SELECT_49` (`svc=49` Stop Route): stops any active route cleanly and returns to
+     *   `LAUNCHER` with Hero + `svc=3` confirmation (or exits `SPOTIFY_DECK` when idle); remains a
+     *   safe 1-way no-op in `LAUNCHER` when no route is active (preventing accidental toggles when
+     *   Yamaha's native submenu stays open).
+     * - `SOURCE_UP_CONFIRM` (`▲` in `LAUNCHER`): opens focused item (Spotify → `SPOTIFY_DECK`;
+     *   Maps/Waze → `LIVE_MAP`).
      */
     fun confirmSelected(source: String = SOURCE_SELECT_49) {
+        if (source == SOURCE_SELECT_49) {
+            onStopRouteRequested(source)
+            return
+        }
         val now = nowMs()
         val snapshot = _state.value
 
         when (snapshot.deckMode) {
             XmaxDeckMode.LAUNCHER -> {
-                if (source == SOURCE_SELECT_49) {
-                    Logger.d("xmax-dash: select-49 ignored in LAUNCHER (already in menu)")
-                    return
-                }
                 val item = snapshot.selectedItem ?: return
                 executeLauncherConfirmation(item, snapshot, source, now)
             }
             XmaxDeckMode.SPOTIFY_DECK -> {
-                cancelPendingSpotifyDown()
+                cancelPendingGestures()
                 exitSpotifyDeckToLauncher(source)
             }
             XmaxDeckMode.LIVE_MAP -> {
-                cancelPendingSpotifyDown()
+                cancelPendingGestures()
                 exitLiveMapToLauncher(source)
             }
+        }
+    }
+
+    /**
+     * Handles Yamaha's long-press Select hands-free navigation shortcuts (`svc=53` Home, `svc=54` Work).
+     * Launches the configured destination directly into `LIVE_MAP` when Live Map is ready, or surfaces
+     * a clear warning without disrupting an active map if address/app/setup is missing.
+     */
+    fun triggerNavigationShortcut(
+        destination: XmaxShortcutDestination,
+        source: String = when (destination) {
+            XmaxShortcutDestination.HOME -> SOURCE_SELECT_53
+            XmaxShortcutDestination.WORK -> SOURCE_SELECT_54
+        },
+    ) {
+        cancelPendingGestures()
+        val now = nowMs()
+        val strings = stringsProvider()
+        val snapshot = _state.value
+        val viaTag = viaBadge(source)
+
+        if (!snapshot.liveMapReady) {
+            Logger.d("xmax-dash: shortcut dest=${destination.name} liveMapReady=false via=$source")
+            flashRoadBarText(strings.roadBarLiveMapOff, ROAD_BAR_SHORTCUT_FLASH_DURATION_MS)
+            if (snapshot.deckMode != XmaxDeckMode.LIVE_MAP) {
+                val feedback = XmaxActionFeedback(
+                    title = strings.tftLiveMapOffTitle,
+                    subtitle = formatSubtitle(strings.tftLiveMapOffSubtitle, viaTag),
+                    kind = XmaxFeedbackKind.WARNING,
+                    expiresAtMs = now + feedbackDurationMs,
+                )
+                _state.update { current ->
+                    current.copy(activeFeedback = feedback, version = current.version + 1)
+                }
+            }
+            return
+        }
+
+        val result = runCatching { actionExecutor.navigateToShortcut(destination, snapshot) }
+        result.fold(
+            onSuccess = { outcome ->
+                when (outcome) {
+                    is XmaxShortcutOutcome.Started -> {
+                        Logger.d("xmax-dash: shortcut dest=${destination.name} outcome=STARTED(${outcome.appId.name}) via=$source")
+                        val feedback = XmaxActionFeedback(
+                            title = outcome.title,
+                            subtitle = formatSubtitle(outcome.subtitle, viaTag),
+                            kind = XmaxFeedbackKind.CONFIRMED,
+                            expiresAtMs = now + feedbackDurationMs,
+                        )
+                        _state.update { current ->
+                            val targetIndex = current.items.indexOfFirst { it.id == outcome.appId }
+                                .takeIf { it >= 0 } ?: current.selectedIndex
+                            current.copy(
+                                selectedIndex = targetIndex,
+                                deckMode = XmaxDeckMode.LIVE_MAP,
+                                activeLiveMapApp = outcome.appId,
+                                activeFeedback = feedback,
+                                version = current.version + 1,
+                            )
+                        }
+                        if (outcome.roadBarFlash.isNotBlank()) {
+                            flashRoadBarText(outcome.roadBarFlash, ROAD_BAR_SHORTCUT_FLASH_DURATION_MS)
+                        }
+                    }
+                    is XmaxShortcutOutcome.Warning -> {
+                        Logger.d("xmax-dash: shortcut dest=${destination.name} outcome=WARNING(${outcome.title}) via=$source")
+                        if (outcome.roadBarFlash.isNotBlank()) {
+                            flashRoadBarText(outcome.roadBarFlash, ROAD_BAR_SHORTCUT_FLASH_DURATION_MS)
+                        }
+                        if (snapshot.deckMode != XmaxDeckMode.LIVE_MAP) {
+                            val feedback = XmaxActionFeedback(
+                                title = outcome.title,
+                                subtitle = formatSubtitle(outcome.subtitle, viaTag),
+                                kind = XmaxFeedbackKind.WARNING,
+                                expiresAtMs = now + feedbackDurationMs,
+                            )
+                            _state.update { current ->
+                                current.copy(activeFeedback = feedback, version = current.version + 1)
+                            }
+                        }
+                    }
+                }
+            },
+            onFailure = { error ->
+                Logger.e("xmax-dash: shortcut failed for ${destination.name}", error)
+                if (snapshot.deckMode != XmaxDeckMode.LIVE_MAP) {
+                    val feedback = XmaxActionFeedback(
+                        title = strings.feedbackActionFailed.uppercase(),
+                        subtitle = formatSubtitle(
+                            if (destination == XmaxShortcutDestination.HOME) strings.nativeGoHome else strings.nativeGoOffice,
+                            viaTag,
+                        ),
+                        kind = XmaxFeedbackKind.WARNING,
+                        expiresAtMs = now + feedbackDurationMs,
+                    )
+                    _state.update { current ->
+                        current.copy(activeFeedback = feedback, version = current.version + 1)
+                    }
+                }
+            },
+        )
+    }
+
+    private fun onStopRouteRequested(source: String) {
+        cancelPendingGestures()
+        val now = nowMs()
+        val strings = stringsProvider()
+        val snapshot = _state.value
+        val viaTag = viaBadge(source)
+
+        val stopOutcome = runCatching { actionExecutor.stopActiveRoute(snapshot) }
+            .onFailure { Logger.e("xmax-dash: stopActiveRoute failed", it) }
+            .getOrDefault(XmaxStopRouteOutcome.NoActiveRoute)
+
+        val hasActiveRouteOrMap = snapshot.deckMode == XmaxDeckMode.LIVE_MAP ||
+            snapshot.activeLiveMapApp != null ||
+            snapshot.navGuidance != null ||
+            stopOutcome is XmaxStopRouteOutcome.Stopped
+
+        if (hasActiveRouteOrMap) {
+            val stopped = stopOutcome as? XmaxStopRouteOutcome.Stopped
+            val title = stopped?.title ?: strings.tftRouteStoppedTitle
+            val subtitle = stopped?.subtitle ?: strings.tftRouteStoppedSubtitle
+            val roadFlash = stopped?.roadBarFlash ?: strings.roadBarRouteStopped
+            Logger.d("xmax-dash: stop-route from=${snapshot.deckMode.name} activeMap=${snapshot.activeLiveMapApp?.name} via=$source")
+            clearRoadBarFlash(sync = false)
+            _state.update { current ->
+                val mapIndex = current.activeLiveMapApp?.let { activeId ->
+                    current.items.indexOfFirst { it.id == activeId }.takeIf { it >= 0 }
+                } ?: current.selectedIndex
+                current.copy(
+                    deckMode = XmaxDeckMode.LAUNCHER,
+                    selectedIndex = mapIndex,
+                    activeLiveMapApp = null,
+                    activeFeedback = XmaxActionFeedback(
+                        title = title,
+                        subtitle = formatSubtitle(subtitle, viaTag),
+                        kind = XmaxFeedbackKind.CONFIRMED,
+                        expiresAtMs = now + feedbackDurationMs,
+                    ),
+                    version = current.version + 1,
+                )
+            }
+            if (roadFlash.isNotBlank()) {
+                flashRoadBarText(roadFlash, ROAD_BAR_SHORTCUT_FLASH_DURATION_MS)
+            } else {
+                syncRoadBarText()
+            }
+            runCatching { onManualLiveMapExit() }
+            return
+        }
+
+        when (snapshot.deckMode) {
+            XmaxDeckMode.SPOTIFY_DECK -> exitSpotifyDeckToLauncher(source)
+            XmaxDeckMode.LAUNCHER -> Logger.d("xmax-dash: select-49 ignored in LAUNCHER (no active route)")
+            XmaxDeckMode.LIVE_MAP -> exitLiveMapToLauncher(source)
         }
     }
 
@@ -277,7 +441,7 @@ class XmaxDashController(
 
     /** Called when the phone unlocks and reclaims the map app back onto display 0. */
     fun onLiveMapDemoted() {
-        cancelPendingSpotifyDown()
+        cancelPendingGestures()
         clearRoadBarFlash()
         Logger.d("xmax-dash: live-map demoted -> returning to LAUNCHER")
         _state.update { current ->
@@ -300,7 +464,7 @@ class XmaxDashController(
      * to the Launcher with the map item focused.
      */
     fun onLiveMapClosed() {
-        cancelPendingSpotifyDown()
+        cancelPendingGestures()
         clearRoadBarFlash()
         Logger.d("xmax-dash: live-map closed/detached -> auto-returning to LAUNCHER")
         _state.update { current ->
@@ -326,7 +490,7 @@ class XmaxDashController(
      * guaranteeing the cockpit never stays silently stuck in `LIVE_MAP` ignoring single-`▼` presses.
      */
     fun onLiveMapStartTimeout() {
-        cancelPendingSpotifyDown()
+        cancelPendingGestures()
         clearRoadBarFlash()
         val now = nowMs()
         val strings = stringsProvider()
@@ -624,7 +788,95 @@ class XmaxDashController(
         }
     }
 
+    private fun cancelPendingLiveMapUp() {
+        synchronized(liveMapUpLock) {
+            pendingLiveMapUpSeq++
+            pendingLiveMapUpAtMs = null
+            pendingLiveMapUpCancel?.invoke()
+            pendingLiveMapUpCancel = null
+        }
+    }
+
+    private fun cancelPendingGestures() {
+        cancelPendingSpotifyDown()
+        cancelPendingLiveMapUp()
+    }
+
+    private fun handleLiveMapUpPress(now: Long) {
+        var triggerZoomOut = false
+        var scheduledSeq: Long? = null
+
+        synchronized(liveMapUpLock) {
+            val prevAt = pendingLiveMapUpAtMs
+            val isDoubleUp = prevAt != null && (now - prevAt) in 0..spotifyBackDoubleTapWindowMs
+            if (isDoubleUp) {
+                pendingLiveMapUpSeq++
+                pendingLiveMapUpAtMs = null
+                pendingLiveMapUpCancel?.invoke()
+                pendingLiveMapUpCancel = null
+                triggerZoomOut = true
+            } else {
+                pendingLiveMapUpCancel?.invoke()
+                val seq = ++pendingLiveMapUpSeq
+                pendingLiveMapUpAtMs = now
+                scheduledSeq = seq
+                pendingLiveMapUpCancel = scheduleDelayed(spotifyBackDoubleTapWindowMs) {
+                    firePendingLiveMapUp(seq)
+                }
+            }
+        }
+
+        if (triggerZoomOut) {
+            executeLiveMapZoomOut(_state.value, SOURCE_DOUBLE_UP_ZOOM_OUT)
+        } else if (spotifyBackDoubleTapWindowMs <= 0L) {
+            scheduledSeq?.let(::firePendingLiveMapUp)
+        }
+    }
+
+    private fun firePendingLiveMapUp(seq: Long) {
+        val shouldExecute = synchronized(liveMapUpLock) {
+            if (seq != pendingLiveMapUpSeq || pendingLiveMapUpAtMs == null) {
+                false
+            } else {
+                pendingLiveMapUpAtMs = null
+                pendingLiveMapUpCancel = null
+                true
+            }
+        }
+        if (!shouldExecute) return
+        val current = _state.value
+        if (current.deckMode != XmaxDeckMode.LIVE_MAP) return
+        if (current.nowPlaying == null) return
+        executeLiveMapSpotifyAction(
+            action = XmaxSpotifyAction.NEXT,
+            stateSnapshot = current,
+            source = SOURCE_UP_DIRECT,
+        )
+    }
+
+    private fun executeLiveMapZoomOut(stateSnapshot: XmaxDashState, source: String) {
+        val strings = stringsProvider()
+        val result = runCatching { actionExecutor.zoomOutLiveMap(stateSnapshot) }
+        val outcomeTag = result.fold(
+            onSuccess = { outcome ->
+                when (outcome) {
+                    is XmaxActionOutcome.Success -> "SUCCESS(${outcome.title})"
+                    is XmaxActionOutcome.Warning -> "WARNING(${outcome.title})"
+                }
+            },
+            onFailure = { error ->
+                Logger.e("xmax-dash: live-map zoom-out failed", error)
+                "ERROR(${error.message ?: error::class.simpleName})"
+            },
+        )
+        Logger.d("xmax-dash: live-map-zoom-out outcome=$outcomeTag via=$source")
+        if (result.getOrNull() is XmaxActionOutcome.Success) {
+            flashRoadBarText(strings.roadBarPeekAhead, ROAD_BAR_FLASH_DURATION_MS)
+        }
+    }
+
     private fun handleLiveMapDownPress(now: Long) {
+        cancelPendingLiveMapUp()
         var triggerBack = false
         var scheduledSeq: Long? = null
 
@@ -943,9 +1195,10 @@ class XmaxDashController(
 
     private fun viaBadge(source: String): String = when (source) {
         SOURCE_UP_CONFIRM, SOURCE_UP_DIRECT -> "▲"
+        SOURCE_DOUBLE_UP_ZOOM_OUT -> "▲▲"
         SOURCE_DOWN_DIRECT -> "▼"
         SOURCE_DOUBLE_DOWN_BACK -> "▼▼"
-        SOURCE_SELECT_49 -> "SEL"
+        SOURCE_SELECT_49, SOURCE_SELECT_53, SOURCE_SELECT_54 -> "SEL"
         else -> source
     }
 
@@ -1003,6 +1256,7 @@ class XmaxDashController(
         const val DEFAULT_FEEDBACK_DURATION_MS = 2500L
         const val DEFAULT_SPOTIFY_BACK_DOUBLE_TAP_WINDOW_MS = 450L
         const val ROAD_BAR_FLASH_DURATION_MS = 1800L
+        const val ROAD_BAR_SHORTCUT_FLASH_DURATION_MS = 2800L
         const val ROAD_BAR_PAUSE_FLASH_DURATION_MS = 2000L
         const val ROAD_BAR_TRACK_CHANGE_FLASH_DURATION_MS = 3000L
         const val ROAD_BAR_BATTERY_FLASH_DURATION_MS = 4000L
@@ -1020,9 +1274,12 @@ class XmaxDashController(
         const val CADENCE_BURST_MAX_GAP_MS = 600L
         const val SOURCE_UP_CONFIRM = "UP_CONFIRM"
         const val SOURCE_UP_DIRECT = "UP_DIRECT"
+        const val SOURCE_DOUBLE_UP_ZOOM_OUT = "DOUBLE_UP_ZOOM_OUT"
         const val SOURCE_DOWN_DIRECT = "DOWN_DIRECT"
         const val SOURCE_DOUBLE_DOWN_BACK = "DOUBLE_DOWN_BACK"
         const val SOURCE_SELECT_49 = "SELECT_49"
+        const val SOURCE_SELECT_53 = "SELECT_53"
+        const val SOURCE_SELECT_54 = "SELECT_54"
 
         private val debounceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 

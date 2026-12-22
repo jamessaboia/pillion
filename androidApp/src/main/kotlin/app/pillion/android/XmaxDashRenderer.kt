@@ -1043,10 +1043,30 @@ object XmaxDashRenderer {
                 color = COLOR_AMBER_TEXT
                 textSize = 11f
                 typeface = BOLD_SANS
-                textAlign = Paint.Align.CENTER
+                textAlign = Paint.Align.LEFT
             }
+            val dropW = 7f
+            val dropGap = 5f
+            val label = ellipsize(rainPillText, weatherPaint, pillRect.width() - dropW - dropGap - 14f)
+            val textW = weatherPaint.measureText(label)
+            val contentLeft = cx - (dropW + dropGap + textW) / 2f
+
+            // Crisp vector raindrop icon in amber (replaces raw ASCII "!" on the TFT canvas).
+            val dropCx = contentLeft + dropW / 2f
+            val dropCy = pillRect.centerY()
+            val dropPath = Path().apply {
+                moveTo(dropCx, dropCy - 5.2f)
+                cubicTo(dropCx + 0.8f, dropCy - 3.0f, dropCx + 3.5f, dropCy - 0.5f, dropCx + 3.5f, dropCy + 1.7f)
+                cubicTo(dropCx + 3.5f, dropCy + 3.8f, dropCx + 1.9f, dropCy + 5.2f, dropCx, dropCy + 5.2f)
+                cubicTo(dropCx - 1.9f, dropCy + 5.2f, dropCx - 3.5f, dropCy + 3.8f, dropCx - 3.5f, dropCy + 1.7f)
+                cubicTo(dropCx - 3.5f, dropCy - 0.5f, dropCx - 0.8f, dropCy - 3.0f, dropCx, dropCy - 5.2f)
+                close()
+            }
+            val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_AMBER_TEXT }
+            canvas.drawPath(dropPath, dropPaint)
+
             val weatherBaseline = pillRect.centerY() - (weatherPaint.ascent() + weatherPaint.descent()) / 2f
-            canvas.drawText(ellipsize(rainPillText, weatherPaint, pillRect.width() - 10f), cx, weatherBaseline, weatherPaint)
+            canvas.drawText(label, contentLeft + dropW + dropGap, weatherBaseline, weatherPaint)
         }
 
         val dividerPaint = Paint().apply {

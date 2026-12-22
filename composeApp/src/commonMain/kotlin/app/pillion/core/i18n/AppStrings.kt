@@ -60,6 +60,21 @@ interface Strings {
     val roadBarPhoneHotPrefix: String
     val roadBarRainAheadPrefix: String
     val roadBarRainSoonPrefix: String
+    val tftShortcutGoingHome: String
+    val tftShortcutGoingWork: String
+    val tftShortcutHomeNotSetTitle: String
+    val tftShortcutWorkNotSetTitle: String
+    val tftShortcutNotSetSubtitle: String
+    val tftRouteStoppedTitle: String
+    val tftRouteStoppedSubtitle: String
+    val roadBarGoingHome: String
+    val roadBarGoingWork: String
+    val roadBarHomeNotSet: String
+    val roadBarWorkNotSet: String
+    val roadBarRouteStopped: String
+    val roadBarPeekAhead: String
+    val roadBarLiveMapOff: String
+    val roadBarAppMissingPrefix: String
     val tftWeatherClear: String
     val tftWeatherCloudy: String
     val tftWeatherFog: String
@@ -166,6 +181,7 @@ interface Strings {
     val previewBtnDown: String
     val previewBtnSelect: String
     val previewBtnMenu53: String
+    val previewBtnMenu54: String
     val previewHeroSimTitle: String
     val previewSpotifyStateLabel: String
     val previewChipIdle: String
@@ -288,6 +304,16 @@ interface Strings {
     val settingsLiveMapDisable: String
     val settingsLiveMapSetup: String
     val settingsLiveMapFootnote: String
+    val settingsShortcutsSection: String
+    val settingsShortcutsIntro: String
+    val settingsShortcutsNavAppLabel: String
+    val settingsShortcutsHomeLabel: String
+    val settingsShortcutsWorkLabel: String
+    val settingsShortcutsAddressPlaceholder: String
+    val settingsShortcutsClearCd: String
+    val settingsShortcutsUseCurrentLocCd: String
+    val settingsShortcutsSearching: String
+    val settingsShortcutsSavedHint: String
     val settingsTouringSection: String
     val settingsAutoStopTitle: String
     val settingsAutoStopSub: String
@@ -375,6 +401,21 @@ object StringsEn : Strings {
     override val roadBarPhoneHotPrefix = "! HEAT ALERT "
     override val roadBarRainAheadPrefix = "! Rain "
     override val roadBarRainSoonPrefix = "! Rain soon · "
+    override val tftShortcutGoingHome = "GOING HOME"
+    override val tftShortcutGoingWork = "GOING TO WORK"
+    override val tftShortcutHomeNotSetTitle = "HOME NOT SET"
+    override val tftShortcutWorkNotSetTitle = "WORK NOT SET"
+    override val tftShortcutNotSetSubtitle = "Save address in Settings"
+    override val tftRouteStoppedTitle = "ROUTE STOPPED"
+    override val tftRouteStoppedSubtitle = "Back to menu"
+    override val roadBarGoingHome = "> Going Home"
+    override val roadBarGoingWork = "> Going to Work"
+    override val roadBarHomeNotSet = "! Home address not set"
+    override val roadBarWorkNotSet = "! Work address not set"
+    override val roadBarRouteStopped = "Route stopped"
+    override val roadBarPeekAhead = "-- Route overview"
+    override val roadBarLiveMapOff = "! Enable Live Map in app"
+    override val roadBarAppMissingPrefix = "! Install "
     override val tftWeatherClear = "Clear"
     override val tftWeatherCloudy = "Cloudy"
     override val tftWeatherFog = "Fog"
@@ -471,11 +512,12 @@ object StringsEn : Strings {
     override val previewTitleLocal = "XMAX Ride Simulator"
     override val previewSafeZoneToggle = "Show Yamaha ▲/▼ & svc=3 native bottom bar"
     override val previewHandlebarTitle = "Handlebar Simulator"
-    override val previewHandlebarHelp = "Menu: ▼ Next, ▲ Open. Spotify: ▲ Next Track, ▼ Play/Pause, ▼▼ Back. Live Map: ▲ Next, ▼ Play/Pause, ▼▼ Menu."
+    override val previewHandlebarHelp = "Menu: ▼ Next, ▲ Open. Spotify: ▲ Next, ▼ Play/Pause, ▼▼ Back. Live Map: ▲ Next, ▲▲ Peek Ahead, ▼ Play/Pause, ▼▼ Menu."
     override val previewBtnUp = "▲ Up (51)"
     override val previewBtnDown = "▼ Down (52)"
-    override val previewBtnSelect = "Select (49)"
-    override val previewBtnMenu53 = "Menu (53)"
+    override val previewBtnSelect = "Stop (49)"
+    override val previewBtnMenu53 = "Home (53)"
+    override val previewBtnMenu54 = "Work (54)"
     override val previewHeroSimTitle = "Hero & Telemetry Simulator"
     override val previewSpotifyStateLabel = "Spotify Hero state"
     override val previewChipIdle = "Idle"
@@ -594,6 +636,16 @@ object StringsEn : Strings {
     override val settingsLiveMapDisable = "Disable"
     override val settingsLiveMapSetup = "Set up"
     override val settingsLiveMapFootnote = "Wi-Fi is only needed once during pairing. On the road, Live Map runs completely offline until the phone restarts."
+    override val settingsShortcutsSection = "Handlebar Shortcuts"
+    override val settingsShortcutsIntro = "Hold the handlebar Select button to choose Go Home, Go to Work, or Stop Navigation — routes launch right on your dash without taking your phone out. Inside the live map, double-click ▲▲ to peek ahead (maps recenter automatically)."
+    override val settingsShortcutsNavAppLabel = "Preferred navigation app"
+    override val settingsShortcutsHomeLabel = "Home address"
+    override val settingsShortcutsWorkLabel = "Work address"
+    override val settingsShortcutsAddressPlaceholder = "Street, number, city, ZIP, or lat, lon"
+    override val settingsShortcutsClearCd = "Clear address"
+    override val settingsShortcutsUseCurrentLocCd = "Use current location"
+    override val settingsShortcutsSearching = "Searching addresses…"
+    override val settingsShortcutsSavedHint = "Saved automatically — ready to use on the bike right away."
     override val settingsTouringSection = "Touring & Autonomy"
     override val settingsAutoStopTitle = "Auto-stop after parking"
     override val settingsAutoStopSub = "Stops the Cockpit automatically if the XMAX 300 stays off, saving phone battery."
@@ -618,7 +670,7 @@ object StringsEn : Strings {
     override val licenseDialogRequiredNotice = "Required Notice: Copyright 2026 the Pillion authors"
     override val licenseDialogUrlLabel = "View PolyForm 1.0.0 license"
     override val licenseDialogThirdPartyTitle = "Third-Party Components"
-    override val licenseDialogThirdPartyBody = "Includes open-source libraries: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only), and sdl_android / bson_java_port (BSD-3-Clause). Weather data by Open-Meteo.com (CC BY 4.0)."
+    override val licenseDialogThirdPartyBody = "Includes open-source libraries: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only), and sdl_android / bson_java_port (BSD-3-Clause). Weather data by Open-Meteo.com (CC BY 4.0). Address search by Photon / OpenStreetMap (ODbL)."
     override val licenseDialogSourceLink = "Upstream Pillion source code"
     override val licenseDialogClose = "Close"
 }
@@ -674,6 +726,21 @@ object StringsPtBr : Strings {
     override val roadBarPhoneHotPrefix = "! ALERTA CALOR "
     override val roadBarRainAheadPrefix = "! Chuva "
     override val roadBarRainSoonPrefix = "! Chuva em breve · "
+    override val tftShortcutGoingHome = "INDO PARA CASA"
+    override val tftShortcutGoingWork = "INDO AO TRABALHO"
+    override val tftShortcutHomeNotSetTitle = "CASA NÃO SALVA"
+    override val tftShortcutWorkNotSetTitle = "TRABALHO NÃO SALVO"
+    override val tftShortcutNotSetSubtitle = "Salve o endereço em Ajustes"
+    override val tftRouteStoppedTitle = "ROTA ENCERRADA"
+    override val tftRouteStoppedSubtitle = "Voltando ao menu"
+    override val roadBarGoingHome = "> Indo para Casa"
+    override val roadBarGoingWork = "> Indo ao Trabalho"
+    override val roadBarHomeNotSet = "! Casa nao configurada"
+    override val roadBarWorkNotSet = "! Trabalho nao configurado"
+    override val roadBarRouteStopped = "Rota encerrada"
+    override val roadBarPeekAhead = "-- Espiando rota"
+    override val roadBarLiveMapOff = "! Ative Mapa Real no app"
+    override val roadBarAppMissingPrefix = "! Instale "
     override val tftWeatherClear = "Limpo"
     override val tftWeatherCloudy = "Nublado"
     override val tftWeatherFog = "Neblina"
@@ -770,11 +837,12 @@ object StringsPtBr : Strings {
     override val previewTitleLocal = "Simulador XMAX Ride"
     override val previewSafeZoneToggle = "Mostrar setas ▲/▼ e barra nativa svc=3 da Yamaha"
     override val previewHandlebarTitle = "Simulador de Punho"
-    override val previewHandlebarHelp = "Menu: ▼ Próximo, ▲ Abrir. Spotify: ▲ Próxima faixa, ▼ Play/Pausar, ▼▼ Voltar. Mapa Real: ▲ Próxima, ▼ Play/Pausar, ▼▼ Menu."
+    override val previewHandlebarHelp = "Menu: ▼ Próximo, ▲ Abrir. Spotify: ▲ Próx., ▼ Play/Pausa, ▼▼ Voltar. Mapa Real: ▲ Próx., ▲▲ Espiar, ▼ Play/Pausa, ▼▼ Menu."
     override val previewBtnUp = "▲ Cima (51)"
     override val previewBtnDown = "▼ Baixo (52)"
-    override val previewBtnSelect = "Select (49)"
-    override val previewBtnMenu53 = "Menu (53)"
+    override val previewBtnSelect = "Parar (49)"
+    override val previewBtnMenu53 = "Casa (53)"
+    override val previewBtnMenu54 = "Trabalho (54)"
     override val previewHeroSimTitle = "Simulador de Hero e Telemetria"
     override val previewSpotifyStateLabel = "Estado do Spotify no Hero"
     override val previewChipIdle = "Inativo"
@@ -893,6 +961,16 @@ object StringsPtBr : Strings {
     override val settingsLiveMapDisable = "Desativar"
     override val settingsLiveMapSetup = "Configurar"
     override val settingsLiveMapFootnote = "O Wi-Fi só é necessário uma vez no pareamento. Na estrada, o Mapa Real roda 100% offline até o celular reiniciar."
+    override val settingsShortcutsSection = "Atalhos do Guidão"
+    override val settingsShortcutsIntro = "Segure o botão Select no guidão para escolher Ir para casa, Ir para o trabalho ou Parar navegação — a rota abre direto no painel sem tirar o celular do bolso. Com o mapa aberto, dê 2 cliques rápidos em ▲▲ para espiar à frente (o mapa volta sozinho depois)."
+    override val settingsShortcutsNavAppLabel = "App de navegação preferido"
+    override val settingsShortcutsHomeLabel = "Endereço de Casa"
+    override val settingsShortcutsWorkLabel = "Endereço do Trabalho"
+    override val settingsShortcutsAddressPlaceholder = "Rua, número, cidade, CEP ou lat, lon"
+    override val settingsShortcutsClearCd = "Limpar endereço"
+    override val settingsShortcutsUseCurrentLocCd = "Usar localização atual"
+    override val settingsShortcutsSearching = "Buscando endereços…"
+    override val settingsShortcutsSavedHint = "Salvo automaticamente — já fica pronto para usar na moto."
     override val settingsTouringSection = "Viagem e Autonomia"
     override val settingsAutoStopTitle = "Desligar sozinho após estacionar"
     override val settingsAutoStopSub = "Encerra o Cockpit automaticamente se a XMAX 300 ficar desligada, economizando a bateria do celular."
@@ -917,7 +995,7 @@ object StringsPtBr : Strings {
     override val licenseDialogRequiredNotice = "Required Notice: Copyright 2026 the Pillion authors"
     override val licenseDialogUrlLabel = "Ver licença PolyForm 1.0.0 completa"
     override val licenseDialogThirdPartyTitle = "Componentes de Terceiros"
-    override val licenseDialogThirdPartyBody = "Inclui bibliotecas open-source: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only) e sdl_android / bson_java_port (BSD-3-Clause). Dados meteorológicos por Open-Meteo.com (CC BY 4.0)."
+    override val licenseDialogThirdPartyBody = "Inclui bibliotecas open-source: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only) e sdl_android / bson_java_port (BSD-3-Clause). Dados meteorológicos por Open-Meteo.com (CC BY 4.0). Busca de endereços por Photon / OpenStreetMap (ODbL)."
     override val licenseDialogSourceLink = "Código-fonte upstream (Pillion)"
     override val licenseDialogClose = "Fechar"
 }

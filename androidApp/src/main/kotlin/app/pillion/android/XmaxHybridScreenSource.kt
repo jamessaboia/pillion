@@ -78,6 +78,48 @@ class XmaxHybridScreenSource(
         }
     }
 
+    /**
+     * Launches a navigation deep link ([uri]) directly onto `DashServer`'s `VirtualDisplay`
+     * (used by hands-free long-press Select Home/Work shortcuts) and gates display on a fresh frame.
+     */
+    fun navigateLiveMap(component: String, uri: String, keepPanel: Boolean): Boolean {
+        val stream = liveMap ?: return false
+        synchronized(lock) {
+            promotedComponent = component
+            promoteStartSeq = stream.receivedFrameSequence()
+            promotedAtMs = SystemClock.elapsedRealtime()
+            hasDeliveredFreshFrame = false
+            emptyBlackSinceMs = null
+            stream.navigate(component, uri, keepPanel = keepPanel)
+            return true
+        }
+    }
+
+    /** Stops an active navigation app (`com.google.android.apps.maps` or `com.waze`) via `DashServer`. */
+    fun stopLiveMapNavigation(packageName: String): Boolean {
+        val stream = liveMap ?: return false
+        synchronized(lock) {
+            if (promotedComponent?.substringBefore('/') == packageName) {
+                promotedComponent = null
+                promotedAtMs = 0L
+                hasDeliveredFreshFrame = false
+                emptyBlackSinceMs = null
+            }
+            stream.stopNavigation(packageName)
+            return true
+        }
+    }
+
+    /** Sends a one-shot 2-finger pinch Zoom Out ("peek ahead") to the active VirtualDisplay. */
+    fun zoomOutLiveMap(): Boolean {
+        val stream = liveMap ?: return false
+        synchronized(lock) {
+            if (promotedComponent == null) return false
+            stream.zoomOut()
+            return true
+        }
+    }
+
     /** Returns the last promoted component name, if any. */
     fun currentPromotedComponent(): String? = synchronized(lock) { promotedComponent }
 

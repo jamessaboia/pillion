@@ -104,8 +104,8 @@ class XmaxWeatherAndAutoStopTest {
         assertEquals("! Rain 15km · 75%", enBar)
         assertTrue(DashControlResponder.roadNamePayload(ptBar).size <= 64)
         assertTrue(DashControlResponder.roadNamePayload(enBar).size <= 64)
-        assertEquals("! Chuva 15km · 75%", formatXmaxWeatherPillText(rainAhead, StringsPtBr))
-        assertEquals("! Rain 15km · 75%", formatXmaxWeatherPillText(rainAhead, StringsEn))
+        assertEquals("Chuva 15km · 75%", formatXmaxWeatherPillText(rainAhead, StringsPtBr))
+        assertEquals("Rain 15km · 75%", formatXmaxWeatherPillText(rainAhead, StringsEn))
     }
 
     @Test

@@ -317,7 +317,11 @@ class CaptureService : Service() {
         val actionExecutor = AndroidXmaxActionExecutor(
             context = this,
             mediaBridge = mediaBridge,
+            settingsStore = settingsStore,
             onPromoteLiveMap = { component -> promoteXmaxLiveMap(component, hybridRef) },
+            onNavigateLiveMap = { component, uri -> navigateXmaxLiveMap(component, uri, hybridRef) },
+            onStopActiveRoute = { targetPkg -> stopXmaxActiveRoute(targetPkg, hybridRef) },
+            onZoomOutLiveMap = { zoomOutXmaxLiveMap(hybridRef) },
         )
         suppressAutoPromote = false
         lastDemotedAtMs = 0L
@@ -510,6 +514,64 @@ class CaptureService : Service() {
             promotionGeneration++
         }
         Log.i(TAG, "xmax-dash: promoteLiveMap component=$component keepPanel=$keepPanel ok=$ok")
+        return ok
+    }
+
+    @Synchronized
+    private fun navigateXmaxLiveMap(
+        component: String,
+        uri: String,
+        hybrid: XmaxHybridScreenSource?,
+    ): Boolean {
+        if (stopping || _mode.value != CastMode.XMAX_DASH || hybrid == null || !dashHelperActive) {
+            return false
+        }
+        val lockedOrAsleep = isKeyguardLockedNow() ||
+            getSystemService(PowerManager::class.java)?.isInteractive == false
+        val keepPanel = !lockedOrAsleep
+        val ok = hybrid.navigateLiveMap(component, uri, keepPanel = keepPanel)
+        if (ok && !keepPanel) {
+            dashPromotedAtMs = System.currentTimeMillis()
+            xmaxPanelBlanked = true
+            dashSawLockedKeyguard = isKeyguardLockedNow()
+            promotionGeneration++
+        }
+        Log.i(TAG, "xmax-dash: navigateLiveMap component=$component keepPanel=$keepPanel ok=$ok")
+        return ok
+    }
+
+    @Synchronized
+    private fun stopXmaxActiveRoute(
+        targetPackage: String?,
+        hybrid: XmaxHybridScreenSource?,
+    ): Boolean {
+        if (stopping || _mode.value != CastMode.XMAX_DASH) return false
+        val hadPromoted = hybrid?.hasPromotedMap() == true
+        // 1) Cleanest path (Google Maps): invoke native notification "Exit navigation" action.
+        val stoppedViaNotif = XmaxMediaNotificationListener.triggerStopNavigationAction(targetPackage)
+        if (stoppedViaNotif) {
+            Log.i(TAG, "xmax-dash: stopActiveRoute succeeded via notification action pkg=$targetPackage")
+            return true
+        }
+        // 2) Fallback (Waze or when no notification action exists): stop via DashServer shell UID.
+        val resolvedPkg = targetPackage
+            ?: hybrid?.currentPromotedComponent()?.substringBefore('/')
+            ?: XmaxMediaNotificationListener.activeNavAppPackage.value
+        if (resolvedPkg != null && dashHelperActive && hybrid != null) {
+            val stoppedViaHelper = hybrid.stopLiveMapNavigation(resolvedPkg)
+            Log.i(TAG, "xmax-dash: stopActiveRoute fallback via DashServer pkg=$resolvedPkg ok=$stoppedViaHelper")
+            return stoppedViaHelper || hadPromoted
+        }
+        return hadPromoted
+    }
+
+    @Synchronized
+    private fun zoomOutXmaxLiveMap(hybrid: XmaxHybridScreenSource?): Boolean {
+        if (stopping || _mode.value != CastMode.XMAX_DASH || hybrid == null || !dashHelperActive) {
+            return false
+        }
+        val ok = hybrid.zoomOutLiveMap()
+        Log.i(TAG, "xmax-dash: zoomOutLiveMap ok=$ok")
         return ok
     }
 

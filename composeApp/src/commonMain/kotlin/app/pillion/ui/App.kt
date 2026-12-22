@@ -28,12 +28,15 @@ import app.pillion.core.nowMs
 import app.pillion.core.headunit.HeadUnitProfile
 import app.pillion.core.headunit.HeadUnitRegistry
 import app.pillion.core.xmax.XmaxActionExecutor
+import app.pillion.core.xmax.XmaxAddressSuggestion
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDashState
 import app.pillion.core.xmax.XmaxMenuItem
 import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
+import app.pillion.core.xmax.XmaxResolvedPlace
+import app.pillion.core.xmax.XmaxShortcutNavApp
 import app.pillion.core.xmax.defaultXmaxMenuItems
 
 /** The upstream Pillion GitHub repository — linked in About & Licenses for attribution. */
@@ -73,6 +76,8 @@ fun App(
     onOpenBusyChannelSettings: (() -> Unit)? = null,
     weatherLocationGranted: StateFlow<Boolean> = MutableStateFlow(true),
     onRequestLocationPermission: (() -> Unit)? = null,
+    onSearchAddress: (suspend (String) -> List<XmaxAddressSuggestion>)? = null,
+    onResolveCurrentLocation: (suspend () -> XmaxResolvedPlace?)? = null,
     onTestBtPrompt: (() -> Unit)? = null,
     onShareLogs: (() -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") wifiLink: WifiLink? = null,
@@ -83,6 +88,9 @@ fun App(
     }
     var btPromptEnabled by remember { mutableStateOf(settingsStore?.btPromptEnabled() ?: true) }
     var weatherAlertsEnabled by remember { mutableStateOf(settingsStore?.weatherAlertsEnabled() ?: true) }
+    var homeAddress by remember { mutableStateOf(settingsStore?.homeAddress().orEmpty()) }
+    var workAddress by remember { mutableStateOf(settingsStore?.workAddress().orEmpty()) }
+    var shortcutNavApp by remember { mutableStateOf(settingsStore?.shortcutNavApp() ?: XmaxShortcutNavApp.GOOGLE_MAPS) }
     PillionTheme(themeMode) {
         // Exclusive Yamaha XMAX 300 app: auto-bind the NaviLite Bluetooth profile without multi-bike onboarding.
         val profile = remember {
@@ -219,6 +227,25 @@ fun App(
                     settingsStore?.setPendingPairingUntilMs(0L)
                     dashEnabled = false; settingsStore?.setDashEnabled(false)
                 },
+                homeAddress = homeAddress,
+                onHomeAddress = { address, coords ->
+                    homeAddress = address
+                    settingsStore?.setHomeAddress(address)
+                    settingsStore?.setHomeCoordinates(coords.orEmpty())
+                },
+                workAddress = workAddress,
+                onWorkAddress = { address, coords ->
+                    workAddress = address
+                    settingsStore?.setWorkAddress(address)
+                    settingsStore?.setWorkCoordinates(coords.orEmpty())
+                },
+                shortcutNavApp = shortcutNavApp,
+                onShortcutNavApp = { app ->
+                    shortcutNavApp = app
+                    settingsStore?.setShortcutNavApp(app)
+                },
+                onSearchAddress = onSearchAddress,
+                onResolveCurrentLocation = onResolveCurrentLocation,
                 autoStopMinutes = autoStopMinutes,
                 onAutoStopMinutes = { mins ->
                     autoStopMinutes = mins

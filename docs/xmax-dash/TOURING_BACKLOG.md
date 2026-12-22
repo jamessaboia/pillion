@@ -75,12 +75,16 @@ Research across **Garmin zūmo XT2**, **Chigee AIO-5**, **Calimoto**, **Kurviger
 - **Pre-Sunset Warning (`svc=3`):** Garmin zūmo XT2-style one-shot alert (`! Por do sol em 45min` / `! Chegada apos por do sol`) when riding into dusk or when Google Maps ETA exceeds sunset.
 - **Break Planning / Fatigue Reminder (`svc=3`):** silent continuous-riding timer driven by `svc=65` (speed > 0); gentle one-shot reminder after configurable `90` or `120 min` of non-stop riding (`Pausa recomendada · 1h30`), auto-resetting after a ≥ 10 min stop.
 
-### SPEC-16 (Candidate) — *Smart Fuel Range Assistant & Next Gas Station (Software-Only, $0)*
+### SPEC-16 (Candidate) — *Smart Fuel Range Assistant, Native Gas Stations & Favorites (Software-Only, $0)*
 - Inspired by **Garmin zūmo XT2 Fuel Tracker** (manual fill-up reset, zero hardware):
   - Configurable XMAX 300 tank range (default `330 km`) + **1-tap "Tanque cheio / Filled up"** button on the phone Home screen.
   - Accumulates ridden distance locally via GPS / `svc=65` speed integration.
   - Compares **estimated remaining range** against **Google Maps remaining km to destination**: if `remainingRouteKm > estimatedRangeKm - 40 km`, warns on `svc=3` (`! Abastecer antes · ~110km rest.`).
   - Optional free **OpenStreetMap Overpass API** lookup when range is low (or 1-tap from phone Home) to show distance to the nearest highway gas station ahead (`Posto a 14km`).
+- **Native Yamaha `Select` Submenu Integration (Pending NaviLite List Payload Research):**
+  - **Nearby Gas Stations (*"Postos de combustível próximos"*):** feed real nearby Overpass API stations into Yamaha's native station list (`svc=8 GAS_POI_LIST_UPDATE` + `svc=55 contentType=4` + `svc=99 GAS_POI_LIST_DATA_UPDATE`) so selecting a station on the handlebar emits `svc=48 (APP_START_ROUTE_REQUEST)` and launches the route directly in Google Maps / Waze on the TFT.
+  - **Favorites (*"Favoritos"*):** allow saving favorite rider destinations in phone Settings and feeding Yamaha's native favorites list (`svc=7 FAV_POI_LIST_UPDATE` + `svc=55 contentType=3` + `svc=98 FAV_POI_LIST_DATA_UPDATE` → `svc=48`) to launch routes hands-free from the handlebar.
+  - *Prerequisite:* decode/verify the binary wire layouts of `svc=7/98` and `svc=8/99` (currently marked `unknown` in `docs/PROTOCOL.md`).
 
 ### SPEC-17 (Candidate) — *Post-Ride Touring Summary & Scenic Route Companion*
 - **Local Post-Ride Summary Card (Phone Home only — zero TFT clutter):** on session end (manual or auto-stop), save a compact local summary of the last ride: active riding duration, estimated distance, max glovebox phone temperature (°C), and phone battery consumed (%).

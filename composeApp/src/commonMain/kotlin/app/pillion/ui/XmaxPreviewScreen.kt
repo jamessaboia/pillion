@@ -299,21 +299,28 @@ internal fun XmaxPreviewScreen(
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
                         onClick = { controller.confirmSelected(XmaxDashController.SOURCE_SELECT_49) },
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text(strings.previewBtnSelect)
+                        Text(strings.previewBtnSelect, maxLines = 1, fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = { controller.simulateNativeMenuCommand(ServiceType.APP_GO_HOME_REQUEST) },
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text(strings.previewBtnMenu53)
+                        Text(strings.previewBtnMenu53, maxLines = 1, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { controller.simulateNativeMenuCommand(ServiceType.APP_GO_OFFICE_REQUEST) },
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(strings.previewBtnMenu54, maxLines = 1, fontSize = 12.sp)
                     }
                 }
             }

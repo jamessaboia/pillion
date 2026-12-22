@@ -128,12 +128,48 @@ sealed class XmaxActionOutcome {
     data class Warning(val title: String, val subtitle: String) : XmaxActionOutcome()
 }
 
-/** Seam isolating platform side-effects (Spotify transport, Live Map promotion) from [XmaxDashController]. */
+/** Platform-agnostic result returned when triggering Home / Work Select shortcuts (`svc=53`/`54`). */
+sealed class XmaxShortcutOutcome {
+    data class Started(
+        val appId: XmaxAppId,
+        val title: String,
+        val subtitle: String,
+        val roadBarFlash: String,
+    ) : XmaxShortcutOutcome()
+
+    data class Warning(
+        val title: String,
+        val subtitle: String,
+        val roadBarFlash: String,
+    ) : XmaxShortcutOutcome()
+}
+
+/** Platform-agnostic result returned when handling Yamaha's long-press Select Stop Route (`svc=49`). */
+sealed class XmaxStopRouteOutcome {
+    data class Stopped(
+        val title: String,
+        val subtitle: String,
+        val roadBarFlash: String,
+    ) : XmaxStopRouteOutcome()
+
+    data object NoActiveRoute : XmaxStopRouteOutcome()
+}
+
+/** Seam isolating platform side-effects (Spotify transport, Live Map promotion, shortcuts) from [XmaxDashController]. */
 fun interface XmaxActionExecutor {
     fun execute(item: XmaxMenuItem, state: XmaxDashState): XmaxActionOutcome
 
     fun executeSpotifyAction(action: XmaxSpotifyAction, state: XmaxDashState): XmaxActionOutcome =
         defaultSpotifyActionOutcome(action, state)
+
+    fun navigateToShortcut(destination: XmaxShortcutDestination, state: XmaxDashState): XmaxShortcutOutcome =
+        defaultShortcutOutcome(destination)
+
+    fun stopActiveRoute(state: XmaxDashState): XmaxStopRouteOutcome =
+        defaultStopRouteOutcome(state)
+
+    fun zoomOutLiveMap(state: XmaxDashState): XmaxActionOutcome =
+        defaultZoomOutLiveMapOutcome()
 }
 
 /** Immutable state snapshot rendered by XmaxDashRenderer, XmaxHybridScreenSource, and XmaxPreviewScreen. */
@@ -211,6 +247,45 @@ fun defaultSpotifyActionOutcome(
         XmaxSpotifyAction.BACK -> XmaxActionOutcome.Success(strings.feedbackLauncher, "")
     }
 }
+
+/** Default pure outcome used by simulator/unit tests when no platform shortcut launcher is wired. */
+fun defaultShortcutOutcome(
+    destination: XmaxShortcutDestination,
+    strings: Strings = AppStrings.current(),
+): XmaxShortcutOutcome = when (destination) {
+    XmaxShortcutDestination.HOME -> XmaxShortcutOutcome.Started(
+        appId = XmaxAppId.GOOGLE_MAPS,
+        title = strings.tftShortcutGoingHome,
+        subtitle = XmaxShortcutNavApp.GOOGLE_MAPS.displayName,
+        roadBarFlash = strings.roadBarGoingHome,
+    )
+    XmaxShortcutDestination.WORK -> XmaxShortcutOutcome.Started(
+        appId = XmaxAppId.GOOGLE_MAPS,
+        title = strings.tftShortcutGoingWork,
+        subtitle = XmaxShortcutNavApp.GOOGLE_MAPS.displayName,
+        roadBarFlash = strings.roadBarGoingWork,
+    )
+}
+
+/** Default pure outcome used by simulator/unit tests for `svc=49` Stop Route. */
+fun defaultStopRouteOutcome(
+    state: XmaxDashState,
+    strings: Strings = AppStrings.current(),
+): XmaxStopRouteOutcome =
+    if (state.deckMode == XmaxDeckMode.LIVE_MAP || state.activeLiveMapApp != null || state.navGuidance != null) {
+        XmaxStopRouteOutcome.Stopped(
+            title = strings.tftRouteStoppedTitle,
+            subtitle = strings.tftRouteStoppedSubtitle,
+            roadBarFlash = strings.roadBarRouteStopped,
+        )
+    } else {
+        XmaxStopRouteOutcome.NoActiveRoute
+    }
+
+/** Default pure outcome used by simulator/unit tests for `▲▲` Live Map peek-ahead zoom out. */
+fun defaultZoomOutLiveMapOutcome(
+    strings: Strings = AppStrings.current(),
+): XmaxActionOutcome = XmaxActionOutcome.Success(strings.roadBarPeekAhead, "")
 
 /**
  * Formats the dynamic string sent to Yamaha's native bottom bar (`CUR_ROAD_NAME_UPDATE svc=3`),

@@ -229,12 +229,23 @@ class DashControlResponderTest {
             NaviFrameView(ServiceType.APP_START_CONTENT_UPDATE_REQUEST, byteArrayOf(0x02, 0x00), 1, 0),
         ).isEmpty())
 
+        // Go Home (53) & Go Office (54) acknowledge route calculation complete (svc=15 = 100%) + NAV_STATUS=1
+        for (svc in listOf(
+            ServiceType.APP_GO_HOME_REQUEST,
+            ServiceType.APP_GO_OFFICE_REQUEST,
+        )) {
+            val shortcutReplies = probeResponder.onInboundFrame(NaviFrameView(svc, byteArrayOf(1, 0), 1, 0))
+            assertEquals(2, shortcutReplies.size)
+            assertEquals(ServiceType.ROUTE_CALC_PROGRESS, shortcutReplies[0].serviceType)
+            assertContentEquals(byteArrayOf(100), shortcutReplies[0].payload)
+            assertEquals(ServiceType.NAV_STATUS, shortcutReplies[1].serviceType)
+            assertContentEquals(byteArrayOf(1, 0), shortcutReplies[1].payload)
+        }
+
         // Unhandled commands / telemetry emit no frames
         for (svc in listOf(
             ServiceType.APP_STOP_ROUTE_REQUEST,
             ServiceType.APP_SKIP_NEXT_WAYPOINT_REQUEST,
-            ServiceType.APP_GO_HOME_REQUEST,
-            ServiceType.APP_GO_OFFICE_REQUEST,
             ServiceType.APP_STOP_CONTENT_UPDATE_REQUEST,
             ServiceType.MCU_VEHICLE_SPEED_UPDATE,
         )) {

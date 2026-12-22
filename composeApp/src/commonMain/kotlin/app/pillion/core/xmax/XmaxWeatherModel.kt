@@ -164,9 +164,10 @@ fun formatXmaxRainBarText(
 
 /**
  * Formats the compact rain-only alert pill rendered inside the idle Launcher Hero Card (`480×234`).
- * Returns null in dry weather to avoid duplicating Yamaha XMAX 300's native ambient temperature /
- * status bar, while keeping `temperatureC` & `condition` stored internally for future rules.
- * Examples: `"! Chuva 15km · 75%"`, `"! Chuva · 65%"`, `"! Rain 15km · 75%"`.
+ * Uses clean text without ASCII `"!"` because [XmaxDashRenderer] draws a crisp vector raindrop icon
+ * next to it. Returns null in dry weather to avoid duplicating Yamaha XMAX 300's native ambient
+ * temperature/status bar.
+ * Examples: `"Chuva 15km · 75%"`, `"Chuva · 65%"`, `"Rain 15km · 75%"`.
  */
 fun formatXmaxWeatherPillText(
     snapshot: XmaxWeatherSnapshot,
@@ -174,9 +175,9 @@ fun formatXmaxWeatherPillText(
 ): String? {
     val alert = evaluateRainAlert(snapshot) ?: return null
     return if (alert.isAhead) {
-        "! ${strings.tftWeatherRainShort} ${alert.distanceKm}km · ${alert.probabilityPct}%"
+        "${strings.tftWeatherRainShort} ${alert.distanceKm}km · ${alert.probabilityPct}%"
     } else {
-        "! ${strings.tftWeatherRainShort} · ${alert.probabilityPct}%"
+        "${strings.tftWeatherRainShort} · ${alert.probabilityPct}%"
     }
 }
 

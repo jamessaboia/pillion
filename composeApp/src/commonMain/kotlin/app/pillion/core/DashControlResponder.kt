@@ -86,6 +86,11 @@ class DashControlResponder(
             currentZoomLevel = nextZoomOutLevel(currentZoomLevel)
             listOf(OutboundControlFrame(ServiceType.ZOOM, PDT_POINTER, zoomPayload(currentZoomLevel)))
         }
+        ServiceType.APP_GO_HOME_REQUEST,
+        ServiceType.APP_GO_OFFICE_REQUEST -> listOf(
+            OutboundControlFrame(ServiceType.ROUTE_CALC_PROGRESS, PDT_VALUE, byteArrayOf(100)),
+            OutboundControlFrame(ServiceType.NAV_STATUS, PDT_VALUE, boolStatusPayload(true)),
+        )
         ServiceType.APP_START_CONTENT_UPDATE_REQUEST -> {
             val contentType = frame.payload.firstOrNull()?.toInt()?.and(0xff) ?: CONTENT_TYPE_NAVI_IMAGE
             if (contentType == CONTENT_TYPE_NAVI_IMAGE) {

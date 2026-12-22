@@ -20,6 +20,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -35,24 +41,35 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import app.pillion.core.xmax.XmaxAddressAutocomplete
+import app.pillion.core.xmax.XmaxAddressSuggestion
 import app.pillion.core.xmax.XmaxAutoStopPolicy
+import app.pillion.core.xmax.XmaxResolvedPlace
+import app.pillion.core.xmax.XmaxShortcutNavApp
+import app.pillion.core.xmax.XmaxShortcutNavUri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pillion.core.AppInfo
 import app.pillion.core.ThemeMode
 import app.pillion.core.i18n.AppStrings
 import app.pillion.core.i18n.Strings
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,6 +80,14 @@ internal fun SettingsScreen(
     dashEnabled: Boolean = false,
     onSetUpDash: () -> Unit = {},
     onDisableDash: () -> Unit = {},
+    homeAddress: String = "",
+    onHomeAddress: (address: String, coordinates: String?) -> Unit = { _, _ -> },
+    workAddress: String = "",
+    onWorkAddress: (address: String, coordinates: String?) -> Unit = { _, _ -> },
+    shortcutNavApp: XmaxShortcutNavApp = XmaxShortcutNavApp.GOOGLE_MAPS,
+    onShortcutNavApp: (XmaxShortcutNavApp) -> Unit = {},
+    onSearchAddress: (suspend (String) -> List<XmaxAddressSuggestion>)? = null,
+    onResolveCurrentLocation: (suspend () -> XmaxResolvedPlace?)? = null,
     autoStopMinutes: Int = XmaxAutoStopPolicy.DEFAULT_TIMEOUT_MINUTES,
     onAutoStopMinutes: (Int) -> Unit = {},
     btPromptEnabled: Boolean = true,
@@ -161,6 +186,80 @@ internal fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 6.dp, top = 8.dp, end = 6.dp),
             )
+        }
+
+        Spacer(Modifier.height(22.dp))
+        SectionHeader(strings.settingsShortcutsSection)
+        SettingsGroup {
+            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Text(
+                    strings.settingsShortcutsIntro,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    strings.settingsShortcutsNavAppLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(8.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    val apps = listOf(XmaxShortcutNavApp.GOOGLE_MAPS, XmaxShortcutNavApp.WAZE)
+                    apps.forEachIndexed { index, app ->
+                        SegmentedButton(
+                            selected = shortcutNavApp == app,
+                            onClick = { onShortcutNavApp(app) },
+                            shape = SegmentedButtonDefaults.itemShape(index, apps.size),
+                        ) {
+                            Text(app.displayName)
+                        }
+                    }
+                }
+            }
+            GroupDivider()
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AddressAutocompleteField(
+                    value = homeAddress,
+                    onValueChange = onHomeAddress,
+                    label = strings.settingsShortcutsHomeLabel,
+                    placeholder = strings.settingsShortcutsAddressPlaceholder,
+                    leadingIcon = Icons.Filled.Home,
+                    clearCd = strings.settingsShortcutsClearCd,
+                    useCurrentLocCd = strings.settingsShortcutsUseCurrentLocCd,
+                    searchingLabel = strings.settingsShortcutsSearching,
+                    locationGranted = weatherLocationGranted,
+                    onRequestLocationPermission = onRequestLocationPermission,
+                    onSearchAddress = onSearchAddress,
+                    onResolveCurrentLocation = onResolveCurrentLocation,
+                )
+                AddressAutocompleteField(
+                    value = workAddress,
+                    onValueChange = onWorkAddress,
+                    label = strings.settingsShortcutsWorkLabel,
+                    placeholder = strings.settingsShortcutsAddressPlaceholder,
+                    leadingIcon = Icons.Filled.Work,
+                    clearCd = strings.settingsShortcutsClearCd,
+                    useCurrentLocCd = strings.settingsShortcutsUseCurrentLocCd,
+                    searchingLabel = strings.settingsShortcutsSearching,
+                    locationGranted = weatherLocationGranted,
+                    onRequestLocationPermission = onRequestLocationPermission,
+                    onSearchAddress = onSearchAddress,
+                    onResolveCurrentLocation = onResolveCurrentLocation,
+                )
+                Text(
+                    strings.settingsShortcutsSavedHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (homeAddress.isNotBlank() || workAddress.isNotBlank()) {
+                        Color(0xFF4ADE80)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
         }
 
         Spacer(Modifier.height(22.dp))
@@ -478,5 +577,166 @@ private fun ToggleRow(
         }
         Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun AddressAutocompleteField(
+    value: String,
+    onValueChange: (address: String, coordinates: String?) -> Unit,
+    label: String,
+    placeholder: String,
+    leadingIcon: ImageVector,
+    clearCd: String,
+    useCurrentLocCd: String,
+    searchingLabel: String,
+    locationGranted: Boolean,
+    onRequestLocationPermission: (() -> Unit)?,
+    onSearchAddress: (suspend (String) -> List<XmaxAddressSuggestion>)?,
+    onResolveCurrentLocation: (suspend () -> XmaxResolvedPlace?)?,
+) {
+    val scope = rememberCoroutineScope()
+    var userEditing by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var suggestions by remember { mutableStateOf<List<XmaxAddressSuggestion>>(emptyList()) }
+
+    LaunchedEffect(value, userEditing, onSearchAddress) {
+        val searcher = onSearchAddress
+        val trimmed = value.trim()
+        if (!userEditing || searcher == null || trimmed.length < XmaxAddressAutocomplete.MIN_QUERY_LENGTH ||
+            XmaxShortcutNavUri.parseCoordinates(trimmed) != null
+        ) {
+            searching = false
+            suggestions = emptyList()
+            return@LaunchedEffect
+        }
+        delay(380L)
+        searching = true
+        val fetched = runCatching { searcher(trimmed) }.getOrDefault(emptyList())
+        suggestions = fetched
+        searching = false
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { next ->
+                userEditing = true
+                onValueChange(next, null)
+            },
+            label = { Text(label) },
+            placeholder = { Text(placeholder) },
+            leadingIcon = {
+                Icon(
+                    leadingIcon,
+                    contentDescription = null,
+                    tint = if (value.isNotBlank()) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (value.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                userEditing = false
+                                suggestions = emptyList()
+                                onValueChange("", null)
+                            },
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = clearCd)
+                        }
+                    }
+                    if (onResolveCurrentLocation != null) {
+                        IconButton(
+                            onClick = {
+                                if (!locationGranted && onRequestLocationPermission != null) {
+                                    onRequestLocationPermission()
+                                } else {
+                                    scope.launch {
+                                        val resolved = runCatching { onResolveCurrentLocation() }.getOrNull()
+                                        if (resolved != null && resolved.address.isNotBlank()) {
+                                            userEditing = false
+                                            suggestions = emptyList()
+                                            onValueChange(resolved.address, resolved.coordinates)
+                                        }
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(
+                                Icons.Filled.MyLocation,
+                                contentDescription = useCurrentLocCd,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (searching) {
+            Text(
+                searchingLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+            )
+        } else if (suggestions.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    suggestions.forEachIndexed { idx, suggestion ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    userEditing = false
+                                    suggestions = emptyList()
+                                    onValueChange(suggestion.fullAddress, suggestion.toCoordinatesString())
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.Place,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    suggestion.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (suggestion.subtitle.isNotBlank()) {
+                                    Text(
+                                        suggestion.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

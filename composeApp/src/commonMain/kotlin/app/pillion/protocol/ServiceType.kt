@@ -27,6 +27,7 @@ internal object ServiceType {
     const val GPS = 13
     const val APP_SETTING = 12
     const val ZOOM = 14
+    const val ROUTE_CALC_PROGRESS = 15
     const val ROAD = 3
     const val SPEED_LIMIT = 17
     // dash -> phone commands & telemetry (docs/PROTOCOL.md)
@@ -52,6 +53,7 @@ internal object ServiceType {
         APP_SETTING -> "APP_SETTING"
         GPS -> "GPS"
         ZOOM -> "ZOOM"
+        ROUTE_CALC_PROGRESS -> "ROUTE_CALC_PROGRESS"
         SPEED_LIMIT -> "SPEED_LIMIT"
         DAY_NIGHT -> "DAY_NIGHT"
         AUTH_REQUEST -> "AUTH_REQUEST"

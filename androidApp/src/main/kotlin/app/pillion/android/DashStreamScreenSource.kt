@@ -42,6 +42,7 @@ class DashStreamScreenSource(
     @Volatile private var receiveSeq: Long = 0
     @Volatile private var staleLogged = false
     @Volatile private var desiredComponent: String? = null
+    @Volatile private var pendingNavigate: Pair<String, String>? = null
     @Volatile private var desiredKeepPanel = false
     @Volatile private var explicitDemote = false
     @Volatile private var onAppDetached: (() -> Unit)? = null
@@ -186,10 +187,51 @@ class DashStreamScreenSource(
     fun promote(component: String, keepPanel: Boolean = false) {
         synchronized(stateLock) { latest = null }
         desiredComponent = component
+        pendingNavigate = null
         desiredKeepPanel = keepPanel
         explicitDemote = false
         val suffix = if (keepPanel) " KEEP_PANEL" else ""
         send("PROMOTE $component$suffix\n")
+    }
+
+    /**
+     * Tell the helper to launch a navigation deep link ([uri]) directly onto the trusted dash
+     * display (works even with the phone locked in the rider's pocket). Queued once if the
+     * loopback socket is currently reconnecting; subsequent reconnects replay `PROMOTE` instead
+     * so transient socket hiccups never restart the active route.
+     */
+    fun navigate(component: String, uri: String, keepPanel: Boolean = false) {
+        synchronized(stateLock) { latest = null }
+        desiredComponent = component
+        desiredKeepPanel = keepPanel
+        explicitDemote = false
+        val suffix = if (keepPanel) " KEEP_PANEL" else ""
+        val s = socket
+        if (s == null) {
+            pendingNavigate = component to uri
+            Log.d(TAG, "dash stream: queued NAVIGATE $component until helper connects")
+            return
+        }
+        pendingNavigate = null
+        send(s, "NAVIGATE $component $uri$suffix\n")
+    }
+
+    /** Tell the helper to stop an active navigation app (`com.google.android.apps.maps` or `com.waze`). */
+    fun stopNavigation(packageName: String) {
+        val currentPkg = desiredComponent?.substringBefore('/')
+        if (currentPkg == packageName) {
+            desiredComponent = null
+            desiredKeepPanel = false
+        }
+        pendingNavigate = null
+        synchronized(stateLock) { latest = null }
+        send("STOP_NAV $packageName\n")
+    }
+
+    /** One-shot temporary 2-finger pinch Zoom Out ("peek ahead") on the active VirtualDisplay. */
+    fun zoomOut() {
+        val s = socket ?: return
+        send(s, "ZOOM_OUT\n")
     }
 
     /** Turn off the phone's physical display while keeping the already-promoted virtual display awake. */
@@ -201,6 +243,7 @@ class DashStreamScreenSource(
     /** Tell the helper to move the app back to the phone and stop encoding. */
     fun demote() {
         desiredComponent = null
+        pendingNavigate = null
         desiredKeepPanel = false
         explicitDemote = true
         latest = null
@@ -232,8 +275,14 @@ class DashStreamScreenSource(
         }
         request?.let { send(s, sizeCommandLine(it)) }
         val component = desiredComponent
+        val queuedNav = pendingNavigate
         if (component == null) {
             if (explicitDemote) send(s, "DEMOTE\n")
+        } else if (queuedNav != null && queuedNav.first == component) {
+            pendingNavigate = null
+            val suffix = if (desiredKeepPanel) " KEEP_PANEL" else ""
+            Log.d(TAG, "dash stream: syncing pending NAVIGATE $component$suffix")
+            send(s, "NAVIGATE $component ${queuedNav.second}$suffix\n")
         } else {
             val suffix = if (desiredKeepPanel) " KEEP_PANEL" else ""
             Log.d(TAG, "dash stream: syncing pending PROMOTE $component$suffix")
@@ -264,6 +313,7 @@ class DashStreamScreenSource(
         }
         runCatching { socket?.close() }
         desiredComponent = null
+        pendingNavigate = null
     }
 
     private companion object {

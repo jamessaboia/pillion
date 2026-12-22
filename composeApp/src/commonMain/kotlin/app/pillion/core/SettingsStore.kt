@@ -51,4 +51,25 @@ interface SettingsStore {
     /** Whether to query zero-cost Open-Meteo for rain-ahead alerts on `svc=3` & Launcher pill. */
     fun weatherAlertsEnabled(): Boolean = true
     fun setWeatherAlertsEnabled(enabled: Boolean) {}
+
+    /** Saved Home address for handlebar long-press Select (`svc=53`). */
+    fun homeAddress(): String = ""
+    fun setHomeAddress(address: String) {}
+
+    /** Optional exact `"lat,lon"` coordinates saved alongside [homeAddress] (from autocomplete/GPS). */
+    fun homeCoordinates(): String = ""
+    fun setHomeCoordinates(coordinates: String) {}
+
+    /** Saved Work address for handlebar long-press Select (`svc=54`). */
+    fun workAddress(): String = ""
+    fun setWorkAddress(address: String) {}
+
+    /** Optional exact `"lat,lon"` coordinates saved alongside [workAddress] (from autocomplete/GPS). */
+    fun workCoordinates(): String = ""
+    fun setWorkCoordinates(coordinates: String) {}
+
+    /** Preferred navigation app (Google Maps or Waze) for Home / Work Select shortcuts. */
+    fun shortcutNavApp(): app.pillion.core.xmax.XmaxShortcutNavApp =
+        app.pillion.core.xmax.XmaxShortcutNavApp.GOOGLE_MAPS
+    fun setShortcutNavApp(app: app.pillion.core.xmax.XmaxShortcutNavApp) {}
 }
