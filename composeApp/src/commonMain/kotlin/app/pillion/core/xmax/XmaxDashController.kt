@@ -55,6 +55,9 @@ class XmaxDashController(
     private val rainAlertCooldownMs: Long = DEFAULT_RAIN_ALERT_COOLDOWN_MS,
     private val scheduleDelayed: (delayMs: Long, block: () -> Unit) -> () -> Unit = ::defaultScheduleDelayed,
     private val onManualLiveMapExit: () -> Unit = {},
+    private val localClockProvider: () -> Pair<Int, Int>? = { null },
+    private val sunsetAlertsEnabledProvider: () -> Boolean = { true },
+    private val breakReminderMinutesProvider: () -> Int = { XmaxTouringCopilot.DEFAULT_BREAK_INTERVAL_MINUTES },
 ) {
     private val _state = MutableStateFlow(
         XmaxDashState(
@@ -93,6 +96,10 @@ class XmaxDashController(
 
     private val weatherAlertLock = Any()
     private var lastRainAlertAtMs: Long? = null
+
+    private val touringAlertLock = Any()
+    private val sunsetAlertTracker = XmaxSunsetAlertTracker()
+    private val breakReminderTracker = XmaxBreakReminderTracker()
 
     @Volatile private var lastNavButtonAtMs: Long? = null
     @Volatile private var lastNavServiceType: Int? = null
@@ -658,6 +665,97 @@ class XmaxDashController(
         }
     }
 
+    /**
+     * Updates today's local sunset time (from Open-Meteo `daily=sunset` or offline solar math).
+     * Only bumps `state.version` if `etaAfterSunset` visually changes (preserving static dedupe).
+     */
+    fun updateSunset(sunset: XmaxSunsetInfo?) {
+        val nowMinutes = localClockProvider()?.second
+        _state.update { current ->
+            val nextEtaAfter = if (nowMinutes != null) {
+                XmaxTouringCopilot.isArrivalAfterSunset(current.navGuidance, sunset, nowMinutes)
+            } else {
+                false
+            }
+            if (current.sunset == sunset && current.etaAfterSunset == nextEtaAfter) {
+                current
+            } else {
+                current.copy(
+                    sunset = sunset,
+                    etaAfterSunset = nextEtaAfter,
+                    version = if (current.etaAfterSunset != nextEtaAfter) current.version + 1 else current.version,
+                )
+            }
+        }
+        evaluateTouringAlerts()
+    }
+
+    /**
+     * Evaluates time-based Touring Co-Pilot alerts (1-shot ETA after sunset & 45-min pre-sunset
+     * heads-up) and keeps `state.etaAfterSunset` synchronized with the local clock.
+     */
+    fun evaluateTouringAlerts() {
+        val clock = localClockProvider() ?: return
+        val (dayKey, nowMinutes) = clock
+        val current = _state.value
+        val etaAfter = XmaxTouringCopilot.isArrivalAfterSunset(current.navGuidance, current.sunset, nowMinutes)
+        if (current.etaAfterSunset != etaAfter) {
+            _state.update { state ->
+                if (state.etaAfterSunset == etaAfter) state
+                else state.copy(etaAfterSunset = etaAfter, version = state.version + 1)
+            }
+        }
+        val alert = synchronized(touringAlertLock) {
+            sunsetAlertTracker.evaluate(
+                enabled = sunsetAlertsEnabledProvider(),
+                nav = current.navGuidance,
+                sunset = current.sunset,
+                dayKey = dayKey,
+                nowMinutesOfDay = nowMinutes,
+            )
+        }
+        if (alert != null) {
+            val barText = XmaxTouringCopilot.formatXmaxSunsetBarText(alert, stringsProvider())
+            Logger.d("xmax-dash: sunset alert via svc=3 -> $barText")
+            flashRoadBarText(barText, ROAD_BAR_TOURING_ALERT_DURATION_MS)
+        }
+    }
+
+    /** Simulator helper to preview an active Google Maps route whose ETA passes today's sunset. */
+    fun simulateSunsetComparison(sunset: XmaxSunsetInfo?, simulatedNowMinutesOfDay: Int = 17 * 60 + 30) {
+        val current = _state.value
+        val etaAfter = XmaxTouringCopilot.isArrivalAfterSunset(current.navGuidance, sunset, simulatedNowMinutesOfDay)
+        _state.update { state ->
+            state.copy(
+                sunset = sunset,
+                etaAfterSunset = etaAfter,
+                version = state.version + 1,
+            )
+        }
+        if (etaAfter && sunset != null) {
+            val barText = XmaxTouringCopilot.formatXmaxSunsetBarText(
+                XmaxSunsetAlert.ArrivalAfterSunset(sunset.timeText),
+                stringsProvider(),
+            )
+            flashRoadBarText(barText, ROAD_BAR_TOURING_ALERT_DURATION_MS)
+        }
+    }
+
+    /** Simulator helper to trigger a 1-shot pre-sunset heads-up flash on `svc=3`. */
+    fun simulatePreSunsetAlert(minutesRemaining: Int = XmaxTouringCopilot.PRE_SUNSET_LEAD_MINUTES) {
+        val barText = XmaxTouringCopilot.formatXmaxSunsetBarText(
+            XmaxSunsetAlert.ApproachingSunset(minutesRemaining),
+            stringsProvider(),
+        )
+        flashRoadBarText(barText, ROAD_BAR_TOURING_ALERT_DURATION_MS)
+    }
+
+    /** Simulator helper to trigger a 1-shot break reminder flash on `svc=3`. */
+    fun simulateBreakReminder(intervalMinutes: Int = XmaxTouringCopilot.DEFAULT_BREAK_INTERVAL_MINUTES) {
+        val barText = XmaxTouringCopilot.formatXmaxBreakBarText(intervalMinutes, stringsProvider())
+        flashRoadBarText(barText, ROAD_BAR_TOURING_ALERT_DURATION_MS)
+    }
+
     /** Updates live Google Maps Turn-by-Turn navigation guidance shown in the Hero Card & `svc=3` bar. */
     fun updateNavigation(guidance: XmaxNavGuidance?) {
         val cleaned = guidance?.let {
@@ -669,11 +767,25 @@ class XmaxDashController(
             )
         }?.takeIf { it.distance.isNotBlank() || it.instruction.isNotBlank() || it.roadName.isNotBlank() }
 
+        if (cleaned == null) {
+            synchronized(touringAlertLock) { sunsetAlertTracker.onNavigationCleared() }
+        }
+        val nowMinutes = localClockProvider()?.second
         _state.update { current ->
-            if (current.navGuidance == cleaned) current
-            else current.copy(navGuidance = cleaned, version = current.version + 1)
+            val nextEtaAfter = if (nowMinutes != null) {
+                XmaxTouringCopilot.isArrivalAfterSunset(cleaned, current.sunset, nowMinutes)
+            } else {
+                false
+            }
+            if (current.navGuidance == cleaned && current.etaAfterSunset == nextEtaAfter) current
+            else current.copy(
+                navGuidance = cleaned,
+                etaAfterSunset = nextEtaAfter,
+                version = current.version + 1,
+            )
         }
         syncRoadBarText()
+        evaluateTouringAlerts()
     }
 
     /** Updates whether Android Notification Access is granted for live Spotify + Maps TBT. */
@@ -1225,6 +1337,19 @@ class XmaxDashController(
             )
         }
         logLine?.let { Logger.d(it) }
+
+        val triggeredBreakMinutes = synchronized(touringAlertLock) {
+            breakReminderTracker.onSpeedSample(
+                speedValue = parsed.value,
+                nowMs = nowMs(),
+                intervalMinutes = breakReminderMinutesProvider(),
+            )
+        }
+        if (triggeredBreakMinutes != null) {
+            val barText = XmaxTouringCopilot.formatXmaxBreakBarText(triggeredBreakMinutes, stringsProvider())
+            Logger.d("xmax-dash: break reminder (${triggeredBreakMinutes}m) via svc=3 -> $barText")
+            flashRoadBarText(barText, ROAD_BAR_TOURING_ALERT_DURATION_MS)
+        }
     }
 
     private fun onOtherNativeSelectCommand(serviceType: Int) {
@@ -1262,6 +1387,7 @@ class XmaxDashController(
         const val ROAD_BAR_BATTERY_FLASH_DURATION_MS = 4000L
         const val ROAD_BAR_THERMAL_FLASH_DURATION_MS = 4000L
         const val ROAD_BAR_RAIN_FLASH_DURATION_MS = 5000L
+        const val ROAD_BAR_TOURING_ALERT_DURATION_MS = 5000L
         const val DEFAULT_RAIN_ALERT_COOLDOWN_MS = 20L * 60L * 1000L
         const val BATTERY_ALERT_20_THRESHOLD = 20
         const val BATTERY_ALERT_20_RESET = 25

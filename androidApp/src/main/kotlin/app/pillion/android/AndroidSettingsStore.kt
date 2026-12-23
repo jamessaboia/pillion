@@ -10,6 +10,7 @@ import app.pillion.core.ThemeMode
 import app.pillion.core.xmax.XmaxAutoStopPolicy
 import app.pillion.core.xmax.XmaxShortcutNavApp
 import app.pillion.core.xmax.XmaxShortcutNavUri
+import app.pillion.core.xmax.XmaxTouringCopilot
 
 /** [SettingsStore] backed by SharedPreferences. Single responsibility: persist preferences. */
 class AndroidSettingsStore(context: Context) : SettingsStore {
@@ -94,6 +95,23 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         prefs.edit().putBoolean(KEY_WEATHER_ALERTS_ENABLED, enabled).apply()
     }
 
+    override fun sunsetAlertsEnabled(): Boolean = prefs.getBoolean(KEY_SUNSET_ALERTS_ENABLED, true)
+
+    override fun setSunsetAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SUNSET_ALERTS_ENABLED, enabled).apply()
+    }
+
+    override fun breakReminderMinutes(): Int =
+        XmaxTouringCopilot.sanitizeBreakIntervalMinutes(
+            prefs.getInt(KEY_BREAK_REMINDER_MINUTES, XmaxTouringCopilot.DEFAULT_BREAK_INTERVAL_MINUTES),
+        )
+
+    override fun setBreakReminderMinutes(minutes: Int) {
+        prefs.edit()
+            .putInt(KEY_BREAK_REMINDER_MINUTES, XmaxTouringCopilot.sanitizeBreakIntervalMinutes(minutes))
+            .apply()
+    }
+
     override fun homeAddress(): String = prefs.getString(KEY_HOME_ADDRESS, "").orEmpty()
 
     override fun setHomeAddress(address: String) {
@@ -144,6 +162,8 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         const val KEY_AUTO_STOP_MINUTES = "auto_stop_minutes"
         const val KEY_BT_PROMPT_ENABLED = "bt_prompt_enabled"
         const val KEY_WEATHER_ALERTS_ENABLED = "weather_alerts_enabled"
+        const val KEY_SUNSET_ALERTS_ENABLED = "sunset_alerts_enabled"
+        const val KEY_BREAK_REMINDER_MINUTES = "break_reminder_minutes"
         const val KEY_HOME_ADDRESS = "shortcut_home_address"
         const val KEY_HOME_COORDS = "shortcut_home_coords"
         const val KEY_WORK_ADDRESS = "shortcut_work_address"

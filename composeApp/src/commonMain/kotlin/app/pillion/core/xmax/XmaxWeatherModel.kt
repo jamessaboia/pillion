@@ -37,6 +37,8 @@ data class XmaxWeatherSnapshot(
     val aheadRainProbPct: Int? = null,
     val aheadRainMmPerH: Double? = null,
     val aheadDistanceKm: Int = DEFAULT_WEATHER_AHEAD_KM,
+    val sunsetMinutesOfDay: Int? = null,
+    val sunsetTimeText: String? = null,
     val fetchedAtMs: Long = 0L,
 )
 
@@ -212,5 +214,6 @@ fun buildOpenMeteoUrl(
         "?latitude=$lats&longitude=$lons" +
         "&current=temperature_2m,weather_code" +
         "&hourly=precipitation_probability,precipitation" +
+        "&daily=sunset&forecast_days=1" +
         "&forecast_hours=2&timezone=auto"
 }

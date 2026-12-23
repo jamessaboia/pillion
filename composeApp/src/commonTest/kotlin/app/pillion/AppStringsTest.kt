@@ -75,6 +75,9 @@ class AppStringsTest {
                 s.roadBarPeekAhead,
                 s.roadBarLiveMapOff,
                 s.roadBarAppMissingPrefix,
+                s.roadBarSunsetInPrefix,
+                s.roadBarArrivalAfterSunset,
+                s.roadBarBreakPrefix,
             ).forEach { text ->
                 assertTrue(text.isNotBlank())
                 assertFalse(text.any { it.isHighSurrogate() || it.isLowSurrogate() })
@@ -129,6 +132,14 @@ class AppStringsTest {
         assertNotEquals(StringsEn.previewBtnMenu54, StringsPtBr.previewBtnMenu54)
         assertNotEquals(StringsEn.settingsShortcutsUseCurrentLocCd, StringsPtBr.settingsShortcutsUseCurrentLocCd)
         assertNotEquals(StringsEn.settingsShortcutsSearching, StringsPtBr.settingsShortcutsSearching)
+        assertNotEquals(StringsEn.roadBarSunsetInPrefix, StringsPtBr.roadBarSunsetInPrefix)
+        assertNotEquals(StringsEn.roadBarArrivalAfterSunset, StringsPtBr.roadBarArrivalAfterSunset)
+        assertNotEquals(StringsEn.roadBarBreakPrefix, StringsPtBr.roadBarBreakPrefix)
+        assertNotEquals(StringsEn.settingsSunsetTitle, StringsPtBr.settingsSunsetTitle)
+        assertNotEquals(StringsEn.settingsSunsetSub, StringsPtBr.settingsSunsetSub)
+        assertNotEquals(StringsEn.settingsBreakTitle, StringsPtBr.settingsBreakTitle)
+        assertNotEquals(StringsEn.settingsBreakSub, StringsPtBr.settingsBreakSub)
+        assertNotEquals(StringsEn.previewCopilotLabel, StringsPtBr.previewCopilotLabel)
 
         val bannedJargon = listOf("WakeLock", "TFT", "TBT", "Open-Meteo", "logcat", "ADB", "deep link", "svc=")
         listOf(StringsEn, StringsPtBr).forEach { s ->
@@ -168,6 +179,15 @@ class AppStringsTest {
                 s.settingsBtPromptSub,
                 s.settingsWeatherTitle,
                 s.settingsWeatherSub,
+                s.settingsSunsetTitle,
+                s.settingsSunsetSub,
+                s.settingsBreakTitle,
+                s.settingsBreakSub,
+                s.settingsBreakOff,
+                s.previewCopilotLabel,
+                s.previewChipAfterSunset,
+                s.previewChipSunset45,
+                s.previewChipBreak90,
                 s.settingsShortcutsSection,
                 s.settingsShortcutsIntro,
                 s.settingsShortcutsNavAppLabel,

@@ -48,6 +48,16 @@ data class XmaxNavGuidance(
     val roadName: String = "",
     val eta: String = "",
     val maneuver: XmaxManeuverIcon = XmaxManeuverIcon.GENERIC,
+    /** Remaining trip distance extracted from Google Maps ETA line (e.g. `"168 km"`, `"14,2 km"`). */
+    val remainingDistanceText: String? = null,
+    /** Numeric remaining trip distance in kilometers (for sunset/fuel touring logic). */
+    val remainingDistanceKm: Double? = null,
+    /** Normalized 24-hour predicted arrival time (e.g. `"16:40"`, `"18:45"`). */
+    val arrivalTimeText: String? = null,
+    /** Predicted arrival time as minutes since local midnight (`0..1439`). */
+    val arrivalMinutesOfDay: Int? = null,
+    /** Parsed remaining trip duration in minutes (e.g. `135` for `"2 h 15 min"`). */
+    val remainingDurationMinutes: Int? = null,
 )
 
 /** One selectable tile in the XMAX Dash launcher deck. */
@@ -182,6 +192,8 @@ data class XmaxDashState(
     val speed: XmaxSpeedReading? = null,
     val battery: XmaxPhoneBattery? = null,
     val weather: XmaxWeatherSnapshot? = null,
+    val sunset: XmaxSunsetInfo? = null,
+    val etaAfterSunset: Boolean = false,
     val nowPlaying: XmaxNowPlaying? = null,
     val navGuidance: XmaxNavGuidance? = null,
     val mediaAccessGranted: Boolean = false,

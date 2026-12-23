@@ -26,6 +26,48 @@ class XmaxNavParserTest {
         assertEquals("Av. Paulista", parsed.roadName)
         assertEquals("12 min · 5,4 km · 15:10", parsed.eta)
         assertEquals(XmaxManeuverIcon.TURN_RIGHT, parsed.maneuver)
+        assertEquals("5,4 km", parsed.remainingDistanceText)
+        assertEquals(5.4, parsed.remainingDistanceKm)
+        assertEquals("15:10", parsed.arrivalTimeText)
+        assertEquals(15 * 60 + 10, parsed.arrivalMinutesOfDay)
+        assertEquals(12, parsed.remainingDurationMinutes)
+    }
+
+    @Test
+    fun parsesParenthesizedTouringEtaInPortugueseAndEnglish() {
+        val ptTour = XmaxNavParser.parse(
+            RawNavNotification(
+                title = "800 m",
+                text = "Siga em frente na Rod. Anhanguera",
+                subText = "2 h 15 min (168 km) · 16:40",
+                isOngoing = true,
+                category = "navigation",
+            ),
+        )
+        assertNotNull(ptTour)
+        assertEquals("800 m", ptTour.distance)
+        assertEquals("168 km", ptTour.remainingDistanceText)
+        assertEquals(168.0, ptTour.remainingDistanceKm)
+        assertEquals("16:40", ptTour.arrivalTimeText)
+        assertEquals(16 * 60 + 40, ptTour.arrivalMinutesOfDay)
+        assertEquals(135, ptTour.remainingDurationMinutes)
+
+        val enTour = XmaxNavParser.parse(
+            RawNavNotification(
+                title = "0.5 mi",
+                text = "Turn left onto Highway 1",
+                subText = "1 hr 20 min (85 mi) · 6:40 PM",
+                isOngoing = true,
+                category = "navigation",
+            ),
+        )
+        assertNotNull(enTour)
+        assertEquals("0.5 mi", enTour.distance)
+        assertEquals("85 mi", enTour.remainingDistanceText)
+        assertNotNull(enTour.remainingDistanceKm)
+        assertEquals("18:40", enTour.arrivalTimeText)
+        assertEquals(18 * 60 + 40, enTour.arrivalMinutesOfDay)
+        assertEquals(80, enTour.remainingDurationMinutes)
     }
 
     @Test

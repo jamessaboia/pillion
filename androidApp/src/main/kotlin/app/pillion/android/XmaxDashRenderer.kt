@@ -22,6 +22,7 @@ import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
 import app.pillion.core.xmax.XmaxSpotifyAction
+import app.pillion.core.xmax.XmaxTouringCopilot
 import app.pillion.core.xmax.formatXmaxWeatherPillText
 import java.io.ByteArrayOutputStream
 
@@ -357,7 +358,7 @@ object XmaxDashRenderer {
                 drawNowPlayingHero(canvas, rect, nowPlaying, state, strings)
             state.deckMode == XmaxDeckMode.SPOTIFY_DECK ->
                 drawSpotifyDeckIdleHero(canvas, rect, state, strings)
-            nav != null -> drawNavTbtHero(canvas, rect, nav, strings)
+            nav != null -> drawNavTbtHero(canvas, rect, nav, state.etaAfterSunset, strings)
             nowPlaying != null && nowPlaying.isPlaying -> drawNowPlayingHero(canvas, rect, nowPlaying, state, strings)
             else -> drawFocusedAppHero(canvas, rect, state, strings)
         }
@@ -513,6 +514,7 @@ object XmaxDashRenderer {
         canvas: Canvas,
         rect: RectF,
         nav: XmaxNavGuidance,
+        etaAfterSunset: Boolean,
         strings: Strings,
     ) {
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_NAV_CARD_BG }
@@ -575,21 +577,59 @@ object XmaxDashRenderer {
             canvas.drawText(ellipsize(nav.instruction, subInstrPaint, bodyMaxW), padLeft, rect.top + 97f, subInstrPaint)
         }
 
-        // ETA footer
+        // Clean trip progress footer (remaining km · arrival time), shifting to amber + crisp
+        // setting-sun horizon glyph when ETA exceeds today's sunset.
         val dividerPaint = Paint().apply {
-            color = Color.parseColor("#1B3A2F")
+            color = if (etaAfterSunset) Color.parseColor("#473110") else Color.parseColor("#1B3A2F")
             strokeWidth = 1f
         }
         canvas.drawLine(padLeft, rect.bottom - 28f, rect.right - 12f, rect.bottom - 28f, dividerPaint)
 
+        val footerText = XmaxTouringCopilot.formatHeroTripSummary(nav, strings.tftNavigatingPocket)
         val etaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_GREEN_TEXT
+            color = if (etaAfterSunset) COLOR_AMBER_TEXT else COLOR_GREEN_TEXT
             textSize = 11.5f
             typeface = BOLD_SANS
             textAlign = Paint.Align.LEFT
         }
-        val footerText = nav.eta.ifBlank { strings.tftNavigatingPocket }
-        canvas.drawText(ellipsize(footerText, etaPaint, bodyMaxW), padLeft, rect.bottom - 10f, etaPaint)
+        val footerTextY = rect.bottom - 10f
+        if (etaAfterSunset) {
+            drawSunsetIcon(canvas, left = padLeft, centerY = rect.bottom - 14f, color = COLOR_AMBER_TEXT)
+            val iconReserve = 16f
+            canvas.drawText(
+                ellipsize(footerText, etaPaint, (bodyMaxW - iconReserve).coerceAtLeast(40f)),
+                padLeft + iconReserve,
+                footerTextY,
+                etaPaint,
+            )
+        } else {
+            canvas.drawText(ellipsize(footerText, etaPaint, bodyMaxW), padLeft, footerTextY, etaPaint)
+        }
+    }
+
+    /** Crisp 12x9 vector setting-sun horizon glyph (zero emoji font dependency on 480x234 TFT). */
+    private fun drawSunsetIcon(canvas: Canvas, left: Float, centerY: Float, color: Int) {
+        val horizonY = centerY + 3.2f
+        val cx = left + 6f
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f
+            strokeCap = Paint.Cap.ROUND
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.FILL
+        }
+        // Horizon line
+        canvas.drawLine(left, horizonY, left + 12f, horizonY, strokePaint)
+        // Half-sun dome above horizon
+        val sunOval = RectF(cx - 3.6f, horizonY - 3.6f, cx + 3.6f, horizonY + 3.6f)
+        canvas.drawArc(sunOval, 180f, 180f, true, fillPaint)
+        // 3 short top/side rays
+        canvas.drawLine(cx, horizonY - 5.2f, cx, horizonY - 6.6f, strokePaint)
+        canvas.drawLine(cx - 4.1f, horizonY - 3.7f, cx - 5.2f, horizonY - 4.8f, strokePaint)
+        canvas.drawLine(cx + 4.1f, horizonY - 3.7f, cx + 5.2f, horizonY - 4.8f, strokePaint)
     }
 
     private fun drawManeuverArrow(canvas: Canvas, icon: XmaxManeuverIcon, rect: RectF) {

@@ -37,6 +37,7 @@ import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
 import app.pillion.core.xmax.XmaxResolvedPlace
 import app.pillion.core.xmax.XmaxShortcutNavApp
+import app.pillion.core.xmax.XmaxTouringCopilot
 import app.pillion.core.xmax.defaultXmaxMenuItems
 
 /** The upstream Pillion GitHub repository — linked in About & Licenses for attribution. */
@@ -88,6 +89,10 @@ fun App(
     }
     var btPromptEnabled by remember { mutableStateOf(settingsStore?.btPromptEnabled() ?: true) }
     var weatherAlertsEnabled by remember { mutableStateOf(settingsStore?.weatherAlertsEnabled() ?: true) }
+    var sunsetAlertsEnabled by remember { mutableStateOf(settingsStore?.sunsetAlertsEnabled() ?: true) }
+    var breakReminderMinutes by remember {
+        mutableStateOf(settingsStore?.breakReminderMinutes() ?: XmaxTouringCopilot.DEFAULT_BREAK_INTERVAL_MINUTES)
+    }
     var homeAddress by remember { mutableStateOf(settingsStore?.homeAddress().orEmpty()) }
     var workAddress by remember { mutableStateOf(settingsStore?.workAddress().orEmpty()) }
     var shortcutNavApp by remember { mutableStateOf(settingsStore?.shortcutNavApp() ?: XmaxShortcutNavApp.GOOGLE_MAPS) }
@@ -262,6 +267,17 @@ fun App(
                     weatherAlertsEnabled = enabled
                     settingsStore?.setWeatherAlertsEnabled(enabled)
                     if (enabled) onRequestLocationPermission?.invoke()
+                },
+                sunsetAlertsEnabled = sunsetAlertsEnabled,
+                onSunsetAlertsEnabled = { enabled ->
+                    sunsetAlertsEnabled = enabled
+                    settingsStore?.setSunsetAlertsEnabled(enabled)
+                    if (enabled) onRequestLocationPermission?.invoke()
+                },
+                breakReminderMinutes = breakReminderMinutes,
+                onBreakReminderMinutes = { mins ->
+                    breakReminderMinutes = mins
+                    settingsStore?.setBreakReminderMinutes(mins)
                 },
                 weatherLocationGranted = hasWeatherLocation,
                 onRequestLocationPermission = onRequestLocationPermission,

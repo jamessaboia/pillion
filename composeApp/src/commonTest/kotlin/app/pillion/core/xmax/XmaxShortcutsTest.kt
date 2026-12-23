@@ -20,7 +20,7 @@ class XmaxShortcutsTest {
             mapsUri,
         )
         assertEquals(
-            "https://waze.com/ul?q=Av.%20Consola%C3%A7%C3%A3o%2C%201234%20-%20S%C3%A3o%20Paulo%2FSP&navigate=yes",
+            "waze://?q=Av.%20Consola%C3%A7%C3%A3o%2C%201234%20-%20S%C3%A3o%20Paulo%2FSP&navigate=yes",
             wazeUri,
         )
         assertTrue(XmaxShortcutNavUri.isSafeNavigationUri(mapsUri!!))
@@ -37,7 +37,7 @@ class XmaxShortcutsTest {
             XmaxShortcutNavUri.buildUri(raw, XmaxShortcutNavApp.GOOGLE_MAPS),
         )
         assertEquals(
-            "https://waze.com/ul?ll=-23.5614,-46.6559&navigate=yes",
+            "waze://?ll=-23.5614,-46.6559&navigate=yes",
             XmaxShortcutNavUri.buildUri(raw, XmaxShortcutNavApp.WAZE),
         )
     }
@@ -62,6 +62,7 @@ class XmaxShortcutsTest {
     @Test
     fun isSafeNavigationUriRejectsUnsafeSchemesWhitespaceAndOversizedStrings() {
         assertTrue(XmaxShortcutNavUri.isSafeNavigationUri("google.navigation:q=Home&mode=l"))
+        assertTrue(XmaxShortcutNavUri.isSafeNavigationUri("waze://?ll=-23.5614,-46.6559&navigate=yes"))
         assertTrue(XmaxShortcutNavUri.isSafeNavigationUri("https://waze.com/ul?q=Home&navigate=yes"))
 
         assertFalse(XmaxShortcutNavUri.isSafeNavigationUri(""))
@@ -149,7 +150,7 @@ class XmaxShortcutsTest {
 
         // Exact coordinates from autocomplete/GPS take priority over OSM text for Waze & Maps
         assertEquals(
-            "https://waze.com/ul?ll=-23.56140,-46.65590&navigate=yes",
+            "waze://?ll=-23.56140,-46.65590&navigate=yes",
             XmaxShortcutNavUri.buildUri(suggestions[0].fullAddress, suggestions[0].toCoordinatesString(), XmaxShortcutNavApp.WAZE),
         )
         assertEquals(
@@ -158,7 +159,7 @@ class XmaxShortcutsTest {
         )
         // Falls back to text address cleanly when coordinates are blank/null
         assertEquals(
-            "https://waze.com/ul?q=Rua%20A%2C%2010&navigate=yes",
+            "waze://?q=Rua%20A%2C%2010&navigate=yes",
             XmaxShortcutNavUri.buildUri("Rua A, 10", "", XmaxShortcutNavApp.WAZE),
         )
     }

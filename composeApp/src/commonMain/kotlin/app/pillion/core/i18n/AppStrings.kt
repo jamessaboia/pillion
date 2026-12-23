@@ -60,6 +60,9 @@ interface Strings {
     val roadBarPhoneHotPrefix: String
     val roadBarRainAheadPrefix: String
     val roadBarRainSoonPrefix: String
+    val roadBarSunsetInPrefix: String
+    val roadBarArrivalAfterSunset: String
+    val roadBarBreakPrefix: String
     val tftShortcutGoingHome: String
     val tftShortcutGoingWork: String
     val tftShortcutHomeNotSetTitle: String
@@ -200,6 +203,10 @@ interface Strings {
     val previewChipWeatherOff: String
     val previewChipWeatherDry: String
     val previewChipWeatherRain: String
+    val previewCopilotLabel: String
+    val previewChipAfterSunset: String
+    val previewChipSunset45: String
+    val previewChipBreak90: String
 
     // ---- DashOnboarding (Wireless Debugging for Live Map) ----
     val dashOnboardCloseCd: String
@@ -324,6 +331,11 @@ interface Strings {
     val settingsWeatherTitle: String
     val settingsWeatherSub: String
     val settingsWeatherLocHint: String
+    val settingsSunsetTitle: String
+    val settingsSunsetSub: String
+    val settingsBreakTitle: String
+    val settingsBreakSub: String
+    val settingsBreakOff: String
     val settingsDiagSection: String
     val settingsShareLogs: String
     val settingsShareLogsSub: String
@@ -401,6 +413,9 @@ object StringsEn : Strings {
     override val roadBarPhoneHotPrefix = "! HEAT ALERT "
     override val roadBarRainAheadPrefix = "! Rain "
     override val roadBarRainSoonPrefix = "! Rain soon · "
+    override val roadBarSunsetInPrefix = "! Sunset in "
+    override val roadBarArrivalAfterSunset = "! Arrival after sunset"
+    override val roadBarBreakPrefix = "Break recommended · "
     override val tftShortcutGoingHome = "GOING HOME"
     override val tftShortcutGoingWork = "GOING TO WORK"
     override val tftShortcutHomeNotSetTitle = "HOME NOT SET"
@@ -536,6 +551,10 @@ object StringsEn : Strings {
     override val previewChipWeatherOff = "No weather"
     override val previewChipWeatherDry = "24°C Clear"
     override val previewChipWeatherRain = "Rain 15km"
+    override val previewCopilotLabel = "Touring Co-Pilot (sunset & break)"
+    override val previewChipAfterSunset = "ETA dusk"
+    override val previewChipSunset45 = "Sunset 45m"
+    override val previewChipBreak90 = "Break 1h30"
 
     override val dashOnboardCloseCd = "Close setup"
     override val dashOnboardWifiBannerTitle = "Connect to Wi-Fi for 30 seconds"
@@ -656,6 +675,11 @@ object StringsEn : Strings {
     override val settingsWeatherTitle = "Rain-ahead alerts"
     override val settingsWeatherSub = "Checks the forecast 15 km ahead along your route and flashes a brief alert on the dash bottom bar only when rain is expected."
     override val settingsWeatherLocHint = "Needs location permission to check weather along your route."
+    override val settingsSunsetTitle = "Sunset alert"
+    override val settingsSunsetSub = "Warns once on the dash bottom bar 45 min before dusk or if your Google Maps arrival passes sunset — works even without cell signal."
+    override val settingsBreakTitle = "Break reminder"
+    override val settingsBreakSub = "Shows one gentle reminder on the bottom bar after continuous riding. Resets automatically after a 10-min stop."
+    override val settingsBreakOff = "Off"
     override val settingsDiagSection = "Diagnostics"
     override val settingsShareLogs = "Share diagnostic logs"
     override val settingsShareLogsSub = "Exports technical log bundle (.zip) for troubleshooting"
@@ -726,6 +750,9 @@ object StringsPtBr : Strings {
     override val roadBarPhoneHotPrefix = "! ALERTA CALOR "
     override val roadBarRainAheadPrefix = "! Chuva "
     override val roadBarRainSoonPrefix = "! Chuva em breve · "
+    override val roadBarSunsetInPrefix = "! Por do sol em "
+    override val roadBarArrivalAfterSunset = "! Chegada apos por do sol"
+    override val roadBarBreakPrefix = "Pausa recomendada · "
     override val tftShortcutGoingHome = "INDO PARA CASA"
     override val tftShortcutGoingWork = "INDO AO TRABALHO"
     override val tftShortcutHomeNotSetTitle = "CASA NÃO SALVA"
@@ -861,6 +888,10 @@ object StringsPtBr : Strings {
     override val previewChipWeatherOff = "Sem clima"
     override val previewChipWeatherDry = "24°C Limpo"
     override val previewChipWeatherRain = "Chuva 15km"
+    override val previewCopilotLabel = "Copiloto de Viagem (pôr do sol e pausa)"
+    override val previewChipAfterSunset = "Chegada noite"
+    override val previewChipSunset45 = "Pôr sol 45m"
+    override val previewChipBreak90 = "Pausa 1h30"
 
     override val dashOnboardCloseCd = "Fechar configuração"
     override val dashOnboardWifiBannerTitle = "Conecte-se ao Wi-Fi por 30 segundos"
@@ -981,6 +1012,11 @@ object StringsPtBr : Strings {
     override val settingsWeatherTitle = "Aviso de chuva no caminho"
     override val settingsWeatherSub = "Verifica a previsão 15 km à frente no seu trajeto e mostra um aviso rápido na barra inferior do painel só quando houver chance de chuva."
     override val settingsWeatherLocHint = "Precisa de permissão de localização para consultar o clima no trajeto."
+    override val settingsSunsetTitle = "Alerta de pôr do sol"
+    override val settingsSunsetSub = "Avisa 1 vez na barra inferior do painel 45 min antes de anoitecer ou quando a chegada no Google Maps passar do pôr do sol — funciona mesmo sem sinal."
+    override val settingsBreakTitle = "Lembrete de pausa"
+    override val settingsBreakSub = "Mostra 1 aviso discreto na barra inferior após pilotar sem parar. Zera sozinho após uma parada de 10 min."
+    override val settingsBreakOff = "Deslig."
     override val settingsDiagSection = "Diagnóstico"
     override val settingsShareLogs = "Exportar logs de diagnóstico"
     override val settingsShareLogsSub = "Exporta o registro técnico (.zip) para suporte e diagnóstico"

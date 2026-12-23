@@ -627,41 +627,20 @@ object DashServer {
         }
 
         // Direct argv exec (no /bin/sh interpolation): immune to shell metacharacters.
-        // For Google Maps, target the explicit MapsActivity component with CLEAR_TOP so Android 16's
-        // locked Keyguard on Display 0 doesn't swallow the trampoline google.navigation: intent.
-        val isGoogleMaps = nextPkg == "com.google.android.apps.maps"
-        var navRc = if (isGoogleMaps) {
-            exec(
-                "am", "start",
-                "--display", displayId.toString(),
-                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
-                "-a", "android.intent.action.VIEW",
-                "-d", uri,
-                "-n", component,
-                "-f", "0x14000000", // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TOP
-            )
-        } else {
-            exec(
-                "am", "start",
-                "--display", displayId.toString(),
-                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
-                "-a", "android.intent.action.VIEW",
-                "-d", uri,
-                "-p", nextPkg,
-                "-f", "0x10000000", // FLAG_ACTIVITY_NEW_TASK
-            )
-        }
-        if (isGoogleMaps && navRc != 0) {
-            navRc = exec(
-                "am", "start",
-                "--display", displayId.toString(),
-                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
-                "-a", "android.intent.action.VIEW",
-                "-d", uri,
-                "-p", nextPkg,
-                "-f", "0x14000000",
-            )
-        }
+        // Verified live on Android 16 (S23, locked Keyguard):
+        // - Passing `-f 0x14000000` (FLAG_ACTIVITY_CLEAR_TOP) + explicit `-n MapsActivity` caused
+        //   Google Maps to open/reuse the idle map and drop the `google.navigation:` route intent.
+        // - Using `-p <pkg>` without custom launch flags lets Android resolve the exact navigation
+        //   entry point cleanly (`MapsActivity` for `google.navigation:`, `com.waze/.LaunchActivity`
+        //   for native `waze://?`) on both cold-start and warm-start while locked.
+        val navRc = exec(
+            "am", "start",
+            "--display", displayId.toString(),
+            "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
+            "-a", "android.intent.action.VIEW",
+            "-d", uri,
+            "-p", nextPkg,
+        )
 
         var landed: TaskWindowInfo? = null
         val pollAttempts = if (existing == null) COLD_START_POLL_ATTEMPTS else 3

@@ -47,6 +47,7 @@ import app.pillion.core.xmax.XmaxAutoStopPolicy
 import app.pillion.core.xmax.XmaxResolvedPlace
 import app.pillion.core.xmax.XmaxShortcutNavApp
 import app.pillion.core.xmax.XmaxShortcutNavUri
+import app.pillion.core.xmax.XmaxTouringCopilot
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,6 +96,10 @@ internal fun SettingsScreen(
     onTestBtPrompt: (() -> Unit)? = null,
     weatherAlertsEnabled: Boolean = true,
     onWeatherAlertsEnabled: (Boolean) -> Unit = {},
+    sunsetAlertsEnabled: Boolean = true,
+    onSunsetAlertsEnabled: (Boolean) -> Unit = {},
+    breakReminderMinutes: Int = XmaxTouringCopilot.DEFAULT_BREAK_INTERVAL_MINUTES,
+    onBreakReminderMinutes: (Int) -> Unit = {},
     weatherLocationGranted: Boolean = true,
     onRequestLocationPermission: (() -> Unit)? = null,
     onShareLogs: (() -> Unit)? = null,
@@ -323,7 +328,14 @@ internal fun SettingsScreen(
                 checked = weatherAlertsEnabled,
                 onCheckedChange = onWeatherAlertsEnabled,
             )
-            if (weatherAlertsEnabled && !weatherLocationGranted && onRequestLocationPermission != null) {
+            GroupDivider()
+            ToggleRow(
+                label = strings.settingsSunsetTitle,
+                subtitle = strings.settingsSunsetSub,
+                checked = sunsetAlertsEnabled,
+                onCheckedChange = onSunsetAlertsEnabled,
+            )
+            if ((weatherAlertsEnabled || sunsetAlertsEnabled) && !weatherLocationGranted && onRequestLocationPermission != null) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -346,6 +358,35 @@ internal fun SettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                     )
+                }
+            }
+            GroupDivider()
+            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Text(
+                    strings.settingsBreakTitle,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    strings.settingsBreakSub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    val options = XmaxTouringCopilot.VALID_BREAK_INTERVAL_OPTIONS_MINUTES
+                    options.forEachIndexed { index, mins ->
+                        SegmentedButton(
+                            selected = breakReminderMinutes == mins,
+                            onClick = { onBreakReminderMinutes(mins) },
+                            shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                        ) {
+                            Text(
+                                if (mins == 0) strings.settingsBreakOff
+                                else XmaxTouringCopilot.formatBreakDurationShort(mins),
+                            )
+                        }
+                    }
                 }
             }
         }

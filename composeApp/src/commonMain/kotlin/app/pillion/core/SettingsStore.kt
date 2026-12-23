@@ -52,6 +52,14 @@ interface SettingsStore {
     fun weatherAlertsEnabled(): Boolean = true
     fun setWeatherAlertsEnabled(enabled: Boolean) {}
 
+    /** Whether to show 1-shot pre-sunset & post-sunset ETA alerts on `svc=3` (with offline fallback). */
+    fun sunsetAlertsEnabled(): Boolean = true
+    fun setSunsetAlertsEnabled(enabled: Boolean) {}
+
+    /** Continuous riding minutes before firing a gentle `svc=3` break reminder (`60`, `90`, `120`, or `0` = Off). */
+    fun breakReminderMinutes(): Int = app.pillion.core.xmax.XmaxTouringCopilot.DEFAULT_BREAK_INTERVAL_MINUTES
+    fun setBreakReminderMinutes(minutes: Int) {}
+
     /** Saved Home address for handlebar long-press Select (`svc=53`). */
     fun homeAddress(): String = ""
     fun setHomeAddress(address: String) {}

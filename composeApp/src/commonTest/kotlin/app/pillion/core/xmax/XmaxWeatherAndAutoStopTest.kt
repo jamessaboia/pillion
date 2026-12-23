@@ -71,6 +71,7 @@ class XmaxWeatherAndAutoStopTest {
         assertTrue(single.startsWith("https://api.open-meteo.com/v1/forecast?"))
         assertTrue("latitude=-23.5505" in single)
         assertTrue("longitude=-46.6333" in single)
+        assertTrue("daily=sunset&forecast_days=1" in single)
         assertFalse("apikey" in single.lowercase())
 
         val dual = buildOpenMeteoUrl(cur, ahead)

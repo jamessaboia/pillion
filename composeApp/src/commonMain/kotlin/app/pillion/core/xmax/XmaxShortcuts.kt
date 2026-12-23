@@ -78,9 +78,10 @@ object XmaxShortcutNavUri {
 
     /**
      * Builds a turn-by-turn navigation deep link prioritizing exact saved [coordinates] (`"lat,lon"`
-     * captured silently from Photon autocomplete or GPS) so both Waze (`ll=...&navigate=yes`) and
-     * Google Maps (`google.navigation:q=lat,lon&mode=l`) start routing immediately without text
-     * search ambiguity, falling back to [address] when no coordinates are stored.
+     * captured silently from Photon/Geocoder autocomplete or GPS) so both Waze (`waze://?ll=...&navigate=yes`)
+     * and Google Maps (`google.navigation:q=lat,lon&mode=l`) start routing immediately without text
+     * search ambiguity or HTTPS App-Link interception on locked screens, falling back to [address]
+     * when no coordinates are stored.
      */
     fun buildUri(address: String, coordinates: String?, app: XmaxShortcutNavApp): String? {
         val exactCoords = coordinates?.let(::parseCoordinates)
@@ -88,7 +89,7 @@ object XmaxShortcutNavUri {
             val pair = "${exactCoords.first},${exactCoords.second}"
             return when (app) {
                 XmaxShortcutNavApp.GOOGLE_MAPS -> "google.navigation:q=$pair&mode=l"
-                XmaxShortcutNavApp.WAZE -> "https://waze.com/ul?ll=$pair&navigate=yes"
+                XmaxShortcutNavApp.WAZE -> "waze://?ll=$pair&navigate=yes"
             }
         }
         return buildUri(address, app)
@@ -98,8 +99,8 @@ object XmaxShortcutNavUri {
      * Builds a turn-by-turn navigation deep link for [address] in [app], or `null` if blank.
      * - Google Maps: `google.navigation:q=<coords|encoded>&mode=l` (motorcycle / two-wheeler mode;
      *   Maps automatically falls back to driving in regions without two-wheeler routing)
-     * - Waze: `https://waze.com/ul?ll=<lat>,<lon>&navigate=yes` (coords) or
-     *   `https://waze.com/ul?q=<encoded>&navigate=yes` (street/place/postal code)
+     * - Waze: native `waze://?ll=<lat>,<lon>&navigate=yes` (coords) or
+     *   `waze://?q=<encoded>&navigate=yes` (street/place/postal code)
      */
     fun buildUri(address: String, app: XmaxShortcutNavApp): String? {
         val normalized = normalizeAddress(address)
@@ -109,13 +110,13 @@ object XmaxShortcutNavUri {
             val pair = "${coords.first},${coords.second}"
             when (app) {
                 XmaxShortcutNavApp.GOOGLE_MAPS -> "google.navigation:q=$pair&mode=l"
-                XmaxShortcutNavApp.WAZE -> "https://waze.com/ul?ll=$pair&navigate=yes"
+                XmaxShortcutNavApp.WAZE -> "waze://?ll=$pair&navigate=yes"
             }
         } else {
             val encoded = encodeUriComponent(normalized)
             when (app) {
                 XmaxShortcutNavApp.GOOGLE_MAPS -> "google.navigation:q=$encoded&mode=l"
-                XmaxShortcutNavApp.WAZE -> "https://waze.com/ul?q=$encoded&navigate=yes"
+                XmaxShortcutNavApp.WAZE -> "waze://?q=$encoded&navigate=yes"
             }
         }
     }
@@ -148,6 +149,8 @@ object XmaxShortcutNavUri {
     fun isSafeNavigationUri(uri: String): Boolean {
         if (uri.isBlank() || uri.length > MAX_URI_LENGTH) return false
         if (uri.any { it <= ' ' || it == '\u007f' }) return false
-        return uri.startsWith("google.navigation:q=") || uri.startsWith("https://waze.com/ul?")
+        return uri.startsWith("google.navigation:q=") ||
+            uri.startsWith("waze://?") ||
+            uri.startsWith("https://waze.com/ul?")
     }
 }

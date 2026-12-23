@@ -32,6 +32,18 @@ object XmaxNavParser {
         pattern = "(?:\\b\\d+\\s?(?:min|h|hr)\\b|\\b\\d{1,2}:\\d{2}\\b|chegada|eta)",
         option = RegexOption.IGNORE_CASE,
     )
+    private val ARRIVAL_TIME_REGEX = Regex(
+        pattern = "\\b(\\d{1,2}):(\\d{2})(?:\\s*(am|pm))?\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val DURATION_HOURS_MINS_REGEX = Regex(
+        pattern = "\\b(\\d{1,2})\\s?(?:h|hr|hrs)\\b(?:\\s*(\\d{1,2})\\s?min\\b)?",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val DURATION_ONLY_MINS_REGEX = Regex(
+        pattern = "\\b(\\d{1,3})\\s?min\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
     private val LEADING_DISTANCE_SEP_REGEX = Regex(
         pattern = "^\\s*\\d+(?:[.,]\\d+)?\\s?(?:km|m|mi|ft|yd)\\s*(?:[·•|\\-–—,:]\\s*)?",
         option = RegexOption.IGNORE_CASE,
@@ -141,13 +153,99 @@ object XmaxNavParser {
 
         if (distance.isBlank() && instruction.isBlank() && roadName.isBlank()) return null
 
+        val etaDetails = parseEtaDetails(eta)
         return XmaxNavGuidance(
             distance = distance,
             instruction = instruction.ifBlank { roadName },
             roadName = roadName,
             eta = eta,
             maneuver = maneuver,
+            remainingDistanceText = etaDetails.remainingDistanceText,
+            remainingDistanceKm = etaDetails.remainingDistanceKm,
+            arrivalTimeText = etaDetails.arrivalTimeText,
+            arrivalMinutesOfDay = etaDetails.arrivalMinutesOfDay,
+            remainingDurationMinutes = etaDetails.remainingDurationMinutes,
         )
+    }
+
+    private data class ParsedEtaDetails(
+        val remainingDistanceText: String? = null,
+        val remainingDistanceKm: Double? = null,
+        val arrivalTimeText: String? = null,
+        val arrivalMinutesOfDay: Int? = null,
+        val remainingDurationMinutes: Int? = null,
+    )
+
+    private fun parseEtaDetails(etaLine: String): ParsedEtaDetails {
+        if (etaLine.isBlank()) return ParsedEtaDetails()
+
+        val distMatch = DISTANCE_REGEX.find(etaLine)
+        val remDistText = distMatch?.let { "${it.groupValues[1]} ${it.groupValues[2].lowercase()}" }
+        val remDistKm = distMatch?.let {
+            val numeric = it.groupValues[1].replace(',', '.').toDoubleOrNull()
+            val unit = it.groupValues[2].lowercase()
+            if (numeric == null || !numeric.isFinite() || numeric < 0.0) {
+                null
+            } else {
+                when (unit) {
+                    "km" -> numeric
+                    "m" -> numeric / 1000.0
+                    "mi" -> numeric * 1.60934
+                    "yd" -> numeric * 0.0009144
+                    "ft" -> numeric * 0.0003048
+                    else -> null
+                }
+            }
+        }
+
+        val arrivalMatch = ARRIVAL_TIME_REGEX.find(etaLine)
+        var arrivalMinutes: Int? = null
+        var arrivalText: String? = null
+        if (arrivalMatch != null) {
+            val rawHour = arrivalMatch.groupValues[1].toIntOrNull()
+            val rawMin = arrivalMatch.groupValues[2].toIntOrNull()
+            val amPm = arrivalMatch.groupValues[3].lowercase()
+            if (rawHour != null && rawMin != null && rawMin in 0..59) {
+                val hour24 = when {
+                    amPm == "pm" && rawHour in 1..12 -> if (rawHour == 12) 12 else rawHour + 12
+                    amPm == "am" && rawHour in 1..12 -> if (rawHour == 12) 0 else rawHour
+                    amPm.isEmpty() && rawHour in 0..23 -> rawHour
+                    else -> null
+                }
+                if (hour24 != null) {
+                    arrivalMinutes = hour24 * 60 + rawMin
+                    arrivalText = XmaxTouringCopilot.formatMinutesOfDay(arrivalMinutes)
+                }
+            }
+        }
+
+        val durationMinutes = parseDurationMinutes(etaLine)
+
+        return ParsedEtaDetails(
+            remainingDistanceText = remDistText,
+            remainingDistanceKm = remDistKm,
+            arrivalTimeText = arrivalText,
+            arrivalMinutesOfDay = arrivalMinutes,
+            remainingDurationMinutes = durationMinutes,
+        )
+    }
+
+    private fun parseDurationMinutes(etaLine: String): Int? {
+        val hmMatch = DURATION_HOURS_MINS_REGEX.find(etaLine)
+        if (hmMatch != null) {
+            val hours = hmMatch.groupValues[1].toIntOrNull() ?: return null
+            val mins = hmMatch.groupValues[2].toIntOrNull() ?: 0
+            if (hours in 0..48 && mins in 0..59) {
+                val total = hours * 60 + mins
+                if (total > 0) return total
+            }
+        }
+        val mMatch = DURATION_ONLY_MINS_REGEX.find(etaLine)
+        if (mMatch != null) {
+            val mins = mMatch.groupValues[1].toIntOrNull()
+            if (mins != null && mins > 0) return mins
+        }
+        return null
     }
 
     private fun pickEta(

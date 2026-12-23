@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Foreground service that hosts a mirroring session. MediaProjection requires a running
@@ -343,6 +344,9 @@ class CaptureService : Service() {
                     }
                 }
             },
+            localClockProvider = { XmaxWeatherMonitor.currentLocalDayAndMinutes() },
+            sunsetAlertsEnabledProvider = { settingsStore.sunsetAlertsEnabled() },
+            breakReminderMinutesProvider = { settingsStore.breakReminderMinutes() },
         )
         controllerRef = controller
         _xmaxController.value = controller
@@ -355,15 +359,23 @@ class CaptureService : Service() {
         activeXmaxMediaBridge = mediaBridge
         batteryMonitor.start()
         mediaBridge.start()
-        if (settingsStore.weatherAlertsEnabled()) {
-            val weatherMonitor = XmaxWeatherMonitor(
-                context = applicationContext,
-                scope = scope,
-                speedKmhProvider = { controller.state.value.speed?.value },
-                onWeatherUpdated = { snapshot -> controller.updateWeather(snapshot) },
-            )
-            xmaxWeatherMonitor = weatherMonitor
-            weatherMonitor.start()
+        val weatherMonitor = XmaxWeatherMonitor(
+            context = applicationContext,
+            scope = scope,
+            speedKmhProvider = { controller.state.value.speed?.value },
+            weatherEnabledProvider = { settingsStore.weatherAlertsEnabled() },
+            sunsetEnabledProvider = { settingsStore.sunsetAlertsEnabled() },
+            onWeatherUpdated = { snapshot -> controller.updateWeather(snapshot) },
+            onSunsetUpdated = { sunset -> controller.updateSunset(sunset) },
+        )
+        xmaxWeatherMonitor = weatherMonitor
+        weatherMonitor.start()
+        scope.launch {
+            while (!stopping) {
+                delay(TOURING_ALERT_TICK_MS)
+                if (stopping) break
+                controller.evaluateTouringAlerts()
+            }
         }
         startAutoStopWatchdog(settingsStore)
         scope.launch {
@@ -814,11 +826,25 @@ class CaptureService : Service() {
         dashHelperActive = false
         xmaxHybridSource = null
         xmaxPanelBlanked = false
+        // Release UI / BT-prompt session locks immediately so a blocked DashHelper / ADB call
+        // inside scope can never freeze the app on "Connected" or suppress 1-tap BT prompts.
+        _xmaxController.value = null
+        _channelBusyHint.value = false
+        _state.value = MirrorState.Idle
+        _mode.value = CastMode.NONE
         Thread({
             try {
-                // First stop the image source, then let the original connect/Helper tasks finish.
+                // First stop the image source, then give cancelling coroutines a bounded grace window.
                 runCatching { source?.quit() }
-                runBlocking { scope.coroutineContext[Job]?.join() }
+                runBlocking {
+                    val joined = withTimeoutOrNull(CLEANUP_JOIN_TIMEOUT_MS) {
+                        scope.coroutineContext[Job]?.join()
+                        true
+                    }
+                    if (joined == null) {
+                        Log.w(TAG, "session cleanup: timed out waiting for background IO jobs after ${CLEANUP_JOIN_TIMEOUT_MS}ms")
+                    }
+                }
                 if (source != null && shouldKillHelper) {
                     // ensureRunning() uses this same monitor. Never kill a newly spawned helper
                     // before the old startup operation has completed.
@@ -830,10 +856,11 @@ class CaptureService : Service() {
                     }
                 }
             } finally {
-                _xmaxController.value = null
-                _channelBusyHint.value = false
-                _state.value = MirrorState.Idle
-                _mode.value = CastMode.NONE
+                if (_mode.value == CastMode.NONE) {
+                    _xmaxController.value = null
+                    _channelBusyHint.value = false
+                    _state.value = MirrorState.Idle
+                }
             }
         }, "pillion-session-cleanup").start()
         super.onDestroy()
@@ -897,6 +924,8 @@ class CaptureService : Service() {
         private const val PROMOTE_GRACE_MS = 2500L
         /** Prevents any delayed/synthetic SCREEN_OFF right after demote/unlock from re-blanking the panel. */
         private const val AUTO_PROMOTE_COOLDOWN_MS = 5000L
+        private const val CLEANUP_JOIN_TIMEOUT_MS = 3_000L
+        private const val TOURING_ALERT_TICK_MS = 60_000L
         private const val XMAX_LIVE_MAP_QUALITY = 48
         /**
          * Cap Live Map to ~5 fps with a guaranteed 65 ms post-ACK breathing gap so the Yamaha

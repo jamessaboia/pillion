@@ -56,6 +56,7 @@ import app.pillion.core.xmax.XmaxManeuverIcon
 import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
 import app.pillion.core.xmax.XmaxPhoneBattery
+import app.pillion.core.xmax.XmaxSunsetInfo
 import app.pillion.core.xmax.XmaxWeatherCondition
 import app.pillion.core.xmax.XmaxWeatherSnapshot
 import app.pillion.core.xmax.evaluateRainAlert
@@ -406,8 +407,13 @@ internal fun XmaxPreviewScreen(
                                     distance = "350 m",
                                     instruction = "Vire à direita na Av. Paulista",
                                     roadName = "Av. Paulista",
-                                    eta = "12 min · 15:10",
+                                    eta = "2 h 15 min (168 km) · 18:55",
                                     maneuver = XmaxManeuverIcon.TURN_RIGHT,
+                                    remainingDistanceText = "168 km",
+                                    remainingDistanceKm = 168.0,
+                                    arrivalTimeText = "18:55",
+                                    arrivalMinutesOfDay = 18 * 60 + 55,
+                                    remainingDurationMinutes = 135,
                                 ),
                             )
                         },
@@ -421,8 +427,13 @@ internal fun XmaxPreviewScreen(
                                     distance = "120 m",
                                     instruction = "Rotatória · 2ª saída",
                                     roadName = "Rod. dos Bandeirantes",
-                                    eta = "18 min · 15:25",
+                                    eta = "18 min (14 km) · 15:25",
                                     maneuver = XmaxManeuverIcon.ROUNDABOUT,
+                                    remainingDistanceText = "14 km",
+                                    remainingDistanceKm = 14.0,
+                                    arrivalTimeText = "15:25",
+                                    arrivalMinutesOfDay = 15 * 60 + 25,
+                                    remainingDurationMinutes = 18,
                                 ),
                             )
                         },
@@ -511,6 +522,62 @@ internal fun XmaxPreviewScreen(
                             )
                         },
                         label = { Text(strings.previewChipWeatherRain) },
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    strings.previewCopilotLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = snapshot.etaAfterSunset,
+                        onClick = {
+                            if (snapshot.etaAfterSunset) {
+                                controller.simulateSunsetComparison(null)
+                            } else {
+                                if (snapshot.navGuidance == null) {
+                                    controller.updateNavigation(
+                                        XmaxNavGuidance(
+                                            distance = "350 m",
+                                            instruction = "Vire à direita na Av. Paulista",
+                                            roadName = "Av. Paulista",
+                                            eta = "2 h 15 min (168 km) · 18:55",
+                                            maneuver = XmaxManeuverIcon.TURN_RIGHT,
+                                            remainingDistanceText = "168 km",
+                                            remainingDistanceKm = 168.0,
+                                            arrivalTimeText = "18:55",
+                                            arrivalMinutesOfDay = 18 * 60 + 55,
+                                            remainingDurationMinutes = 135,
+                                        ),
+                                    )
+                                }
+                                controller.simulateSunsetComparison(
+                                    sunset = XmaxSunsetInfo(
+                                        minutesOfDay = 18 * 60 + 10,
+                                        timeText = "18:10",
+                                        dayKey = 2026356,
+                                    ),
+                                    simulatedNowMinutesOfDay = 16 * 60 + 40,
+                                )
+                            }
+                        },
+                        label = { Text(strings.previewChipAfterSunset) },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { controller.simulatePreSunsetAlert(45) },
+                        label = { Text(strings.previewChipSunset45) },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { controller.simulateBreakReminder(90) },
+                        label = { Text(strings.previewChipBreak90) },
                     )
                 }
 

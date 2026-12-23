@@ -10,6 +10,8 @@ import android.os.Build
 import android.util.Log
 import app.pillion.core.xmax.DEFAULT_WEATHER_AHEAD_KM
 import app.pillion.core.xmax.XmaxGeoPoint
+import app.pillion.core.xmax.XmaxSunsetInfo
+import app.pillion.core.xmax.XmaxTouringCopilot
 import app.pillion.core.xmax.XmaxWeatherSnapshot
 import app.pillion.core.xmax.buildOpenMeteoUrl
 import app.pillion.core.xmax.distanceKmBetween
@@ -17,6 +19,8 @@ import app.pillion.core.xmax.projectPointAhead
 import app.pillion.core.xmax.wmoCodeToWeatherCondition
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Calendar
+import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -40,12 +44,16 @@ class XmaxWeatherMonitor(
     private val context: Context,
     private val scope: CoroutineScope,
     private val speedKmhProvider: () -> Int? = { null },
+    private val weatherEnabledProvider: () -> Boolean = { true },
+    private val sunsetEnabledProvider: () -> Boolean = { true },
     private val onWeatherUpdated: (XmaxWeatherSnapshot) -> Unit,
+    private val onSunsetUpdated: (XmaxSunsetInfo) -> Unit = {},
 ) {
     private var job: Job? = null
     private var lastFetchAtMs: Long = 0L
     private var lastFetchPoint: XmaxGeoPoint? = null
     private var lastSeenLocation: Location? = null
+    private var lastPublishedSunset: XmaxSunsetInfo? = null
 
     fun start() {
         if (job != null) return
@@ -66,10 +74,20 @@ class XmaxWeatherMonitor(
     }
 
     private fun pollOnce() {
+        val weatherEnabled = weatherEnabledProvider()
+        val sunsetEnabled = sunsetEnabledProvider()
+        if (!weatherEnabled && !sunsetEnabled) return
         if (!hasLocationPermission()) return
         val loc = bestLastKnownLocation() ?: return
         val now = System.currentTimeMillis()
         val currentPoint = XmaxGeoPoint(loc.latitude, loc.longitude)
+        val (dayKey, _) = currentLocalDayAndMinutes(now)
+
+        if (!weatherEnabled) {
+            lastSeenLocation = loc
+            publishOfflineSunsetIfNeeded(currentPoint, now, dayKey)
+            return
+        }
 
         val prevPoint = lastFetchPoint
         val elapsedMs = now - lastFetchAtMs
@@ -78,6 +96,7 @@ class XmaxWeatherMonitor(
         val dueByDistance = elapsedMs >= MIN_DISTANCE_REFRESH_MS && movedKm >= REFRESH_DISTANCE_KM
         if (!dueByTime && !dueByDistance) {
             lastSeenLocation = loc
+            if (sunsetEnabled) publishOfflineSunsetIfNeeded(currentPoint, now, dayKey)
             return
         }
 
@@ -97,12 +116,18 @@ class XmaxWeatherMonitor(
         }
 
         val url = buildOpenMeteoUrl(currentPoint, aheadPoint)
-        val body = httpGet(url) ?: return
-        val snapshot = parseOpenMeteoResponse(
-            jsonText = body,
-            hasAhead = aheadPoint != null,
-            fetchedAtMs = now,
-        ) ?: return
+        val body = runCatching { httpGet(url) }.getOrNull()
+        val snapshot = body?.let {
+            parseOpenMeteoResponse(
+                jsonText = it,
+                hasAhead = aheadPoint != null,
+                fetchedAtMs = now,
+            )
+        }
+        if (snapshot == null) {
+            if (sunsetEnabled) publishOfflineSunsetIfNeeded(currentPoint, now, dayKey)
+            return
+        }
 
         lastFetchAtMs = now
         lastFetchPoint = currentPoint
@@ -110,9 +135,51 @@ class XmaxWeatherMonitor(
             TAG,
             "weather: ${snapshot.temperatureC}C ${snapshot.condition.name} " +
                 "localRain=${snapshot.localRainProbPct}%/${snapshot.localRainMmPerH}mm " +
-                "ahead=${snapshot.aheadRainProbPct?.let { "${it}%" } ?: "n/a"}",
+                "ahead=${snapshot.aheadRainProbPct?.let { "${it}%" } ?: "n/a"} " +
+                "sunset=${snapshot.sunsetTimeText ?: "n/a"}",
         )
         onWeatherUpdated(snapshot)
+
+        if (sunsetEnabled) {
+            val apiSunsetMinutes = snapshot.sunsetMinutesOfDay
+            if (apiSunsetMinutes != null) {
+                val info = XmaxSunsetInfo(
+                    minutesOfDay = apiSunsetMinutes,
+                    timeText = snapshot.sunsetTimeText ?: XmaxTouringCopilot.formatMinutesOfDay(apiSunsetMinutes),
+                    dayKey = dayKey,
+                    isOfflineEstimate = false,
+                )
+                if (lastPublishedSunset != info) {
+                    lastPublishedSunset = info
+                    onSunsetUpdated(info)
+                }
+            } else {
+                publishOfflineSunsetIfNeeded(currentPoint, now, dayKey)
+            }
+        }
+    }
+
+    private fun publishOfflineSunsetIfNeeded(point: XmaxGeoPoint, nowMs: Long, dayKey: Int) {
+        val prev = lastPublishedSunset
+        if (prev != null && prev.dayKey == dayKey) return
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+        val utcOffsetMin = TimeZone.getDefault().getOffset(nowMs) / 60_000
+        val sunsetMin = XmaxTouringCopilot.computeOfflineSunsetMinutesOfDay(
+            latitudeDeg = point.latitude,
+            longitudeDeg = point.longitude,
+            dayOfYear = dayOfYear,
+            utcOffsetMinutes = utcOffsetMin,
+        ) ?: return
+        val info = XmaxSunsetInfo(
+            minutesOfDay = sunsetMin,
+            timeText = XmaxTouringCopilot.formatMinutesOfDay(sunsetMin),
+            dayKey = dayKey,
+            isOfflineEstimate = true,
+        )
+        lastPublishedSunset = info
+        Log.d(TAG, "weather: offline solar sunset=${info.timeText}")
+        onSunsetUpdated(info)
     }
 
     private fun hasLocationPermission(): Boolean {
@@ -199,6 +266,14 @@ class XmaxWeatherMonitor(
         private const val MAX_LOCATION_AGE_MS = 30L * 60L * 1000L
         private const val HTTP_TIMEOUT_MS = 8_000
 
+        /** Returns `(dayKey, minutesOfDay)` in the device's local timezone for Touring Co-Pilot checks. */
+        fun currentLocalDayAndMinutes(nowMs: Long = System.currentTimeMillis()): Pair<Int, Int> {
+            val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+            val dayKey = cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
+            val minutesOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            return dayKey to minutesOfDay
+        }
+
         /**
          * Parses an Open-Meteo response JSON — either a single JSONObject (1 coordinate)
          * or a 2-element JSONArray (`[currentLocation, ahead15kmLocation]`).
@@ -229,6 +304,13 @@ class XmaxWeatherMonitor(
             val (localProb, localMm) = extractHourlyRainPeak(localObj.optJSONObject("hourly"))
             val aheadRain = aheadObj?.let { extractHourlyRainPeak(it.optJSONObject("hourly")) }
 
+            val sunsetIso = localObj.optJSONObject("daily")
+                ?.optJSONArray("sunset")
+                ?.optString(0)
+                ?.takeIf { it.isNotBlank() }
+            val sunsetMinutes = XmaxTouringCopilot.parseIsoLocalTimeMinutes(sunsetIso)
+            val sunsetText = sunsetMinutes?.let(XmaxTouringCopilot::formatMinutesOfDay)
+
             return XmaxWeatherSnapshot(
                 temperatureC = tempDouble.roundToInt(),
                 condition = wmoCodeToWeatherCondition(wmoCode),
@@ -237,6 +319,8 @@ class XmaxWeatherMonitor(
                 aheadRainProbPct = aheadRain?.first,
                 aheadRainMmPerH = aheadRain?.second,
                 aheadDistanceKm = DEFAULT_WEATHER_AHEAD_KM,
+                sunsetMinutesOfDay = sunsetMinutes,
+                sunsetTimeText = sunsetText,
                 fetchedAtMs = fetchedAtMs,
             )
         }
