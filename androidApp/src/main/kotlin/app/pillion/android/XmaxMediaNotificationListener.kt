@@ -150,10 +150,13 @@ class XmaxMediaNotificationListener : NotificationListenerService() {
         var parsed = XmaxNavParser.parse(initialRaw)
 
         var remoteTexts: List<String> = emptyList()
-        if (parsed == null && (isOngoing || category == Notification.CATEGORY_NAVIGATION)) {
+        val needsRemoteTexts = (parsed == null || parsed.remainingDistanceKm == null) &&
+            (isOngoing || category == Notification.CATEGORY_NAVIGATION)
+        if (needsRemoteTexts) {
             remoteTexts = extractRemoteViewsTexts(notification)
             if (remoteTexts.isNotEmpty()) {
-                parsed = XmaxNavParser.parse(initialRaw.copy(remoteTexts = remoteTexts))
+                val reparsed = XmaxNavParser.parse(initialRaw.copy(remoteTexts = remoteTexts))
+                if (reparsed != null) parsed = reparsed
             }
         }
 

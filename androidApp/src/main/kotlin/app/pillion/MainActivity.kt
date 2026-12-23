@@ -33,6 +33,7 @@ import app.pillion.android.XmaxDashRenderer
 import app.pillion.android.XmaxInstalledAppsResolver
 import app.pillion.android.XmaxMediaNotificationListener
 import app.pillion.android.XmaxMediaSessionBridge
+import app.pillion.android.XmaxOverpassClient
 import app.pillion.android.sdl.ProjectionHolder
 import app.pillion.android.sdl.SdlService
 import app.pillion.core.AppInfo
@@ -206,6 +207,12 @@ class MainActivity : ComponentActivity() {
                 onRequestLocationPermission = ::requestWeatherLocationPermission,
                 onSearchAddress = { query -> XmaxAddressLookup.search(applicationContext, query) },
                 onResolveCurrentLocation = { XmaxAddressLookup.resolveCurrentLocation(applicationContext) },
+                onFindNearbyGasStation = {
+                    XmaxOverpassClient.findNearbyStations(applicationContext, forAutoAlert = false)
+                },
+                onOpenGasStation = { station ->
+                    XmaxOverpassClient.openStationInNavApp(this, station, settingsStore.shortcutNavApp())
+                },
                 onTestBtPrompt = ::testBtPromptNotification,
                 onShareLogs = { DiagnosticLogs.share(this) },
                 wifiLink = wifiLink,

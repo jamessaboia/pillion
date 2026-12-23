@@ -8,6 +8,7 @@ import app.pillion.core.DashResolution
 import app.pillion.core.SettingsStore
 import app.pillion.core.ThemeMode
 import app.pillion.core.xmax.XmaxAutoStopPolicy
+import app.pillion.core.xmax.XmaxFuelAssistant
 import app.pillion.core.xmax.XmaxShortcutNavApp
 import app.pillion.core.xmax.XmaxShortcutNavUri
 import app.pillion.core.xmax.XmaxTouringCopilot
@@ -151,6 +152,35 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         prefs.edit().putString(KEY_SHORTCUT_NAV_APP, app.name).apply()
     }
 
+    override fun fuelAssistantEnabled(): Boolean = prefs.getBoolean(KEY_FUEL_ASSISTANT_ENABLED, true)
+
+    override fun setFuelAssistantEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FUEL_ASSISTANT_ENABLED, enabled).apply()
+    }
+
+    override fun fuelTankRangeKm(): Int =
+        XmaxFuelAssistant.sanitizeTankRangeKm(
+            prefs.getInt(KEY_FUEL_TANK_RANGE_KM, XmaxFuelAssistant.DEFAULT_TANK_RANGE_KM),
+        )
+
+    override fun setFuelTankRangeKm(rangeKm: Int) {
+        prefs.edit()
+            .putInt(KEY_FUEL_TANK_RANGE_KM, XmaxFuelAssistant.sanitizeTankRangeKm(rangeKm))
+            .apply()
+    }
+
+    override fun fuelRiddenMeters(): Long = prefs.getLong(KEY_FUEL_RIDDEN_METERS, 0L).coerceAtLeast(0L)
+
+    override fun setFuelRiddenMeters(meters: Long) {
+        prefs.edit().putLong(KEY_FUEL_RIDDEN_METERS, meters.coerceAtLeast(0L)).apply()
+    }
+
+    override fun fuelLastResetAtMs(): Long = prefs.getLong(KEY_FUEL_LAST_RESET_AT_MS, 0L).coerceAtLeast(0L)
+
+    override fun setFuelLastResetAtMs(timestampMs: Long) {
+        prefs.edit().putLong(KEY_FUEL_LAST_RESET_AT_MS, timestampMs.coerceAtLeast(0L)).apply()
+    }
+
     private companion object {
         const val KEY_THEME = "theme_mode"
         const val KEY_DASH_ENABLED = "dash_enabled"
@@ -169,5 +199,9 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         const val KEY_WORK_ADDRESS = "shortcut_work_address"
         const val KEY_WORK_COORDS = "shortcut_work_coords"
         const val KEY_SHORTCUT_NAV_APP = "shortcut_nav_app"
+        const val KEY_FUEL_ASSISTANT_ENABLED = "fuel_assistant_enabled"
+        const val KEY_FUEL_TANK_RANGE_KM = "fuel_tank_range_km"
+        const val KEY_FUEL_RIDDEN_METERS = "fuel_ridden_meters"
+        const val KEY_FUEL_LAST_RESET_AT_MS = "fuel_last_reset_at_ms"
     }
 }

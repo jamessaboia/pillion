@@ -31,6 +31,9 @@ import app.pillion.core.xmax.XmaxActionExecutor
 import app.pillion.core.xmax.XmaxAddressSuggestion
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDashState
+import app.pillion.core.xmax.XmaxFuelAssistant
+import app.pillion.core.xmax.XmaxGasStation
+import app.pillion.core.xmax.XmaxGasStationLookupResult
 import app.pillion.core.xmax.XmaxMenuItem
 import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
@@ -79,6 +82,8 @@ fun App(
     onRequestLocationPermission: (() -> Unit)? = null,
     onSearchAddress: (suspend (String) -> List<XmaxAddressSuggestion>)? = null,
     onResolveCurrentLocation: (suspend () -> XmaxResolvedPlace?)? = null,
+    onFindNearbyGasStation: (suspend () -> XmaxGasStationLookupResult)? = null,
+    onOpenGasStation: ((XmaxGasStation) -> Unit)? = null,
     onTestBtPrompt: (() -> Unit)? = null,
     onShareLogs: (() -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") wifiLink: WifiLink? = null,
@@ -93,6 +98,12 @@ fun App(
     var breakReminderMinutes by remember {
         mutableStateOf(settingsStore?.breakReminderMinutes() ?: XmaxTouringCopilot.DEFAULT_BREAK_INTERVAL_MINUTES)
     }
+    var fuelAssistantEnabled by remember { mutableStateOf(settingsStore?.fuelAssistantEnabled() ?: true) }
+    var fuelTankRangeKm by remember {
+        mutableStateOf(settingsStore?.fuelTankRangeKm() ?: XmaxFuelAssistant.DEFAULT_TANK_RANGE_KM)
+    }
+    var fuelRiddenMeters by remember { mutableStateOf(settingsStore?.fuelRiddenMeters() ?: 0L) }
+    var fuelLastResetAtMs by remember { mutableStateOf(settingsStore?.fuelLastResetAtMs() ?: 0L) }
     var homeAddress by remember { mutableStateOf(settingsStore?.homeAddress().orEmpty()) }
     var workAddress by remember { mutableStateOf(settingsStore?.workAddress().orEmpty()) }
     var shortcutNavApp by remember { mutableStateOf(settingsStore?.shortcutNavApp() ?: XmaxShortcutNavApp.GOOGLE_MAPS) }
@@ -279,6 +290,16 @@ fun App(
                     breakReminderMinutes = mins
                     settingsStore?.setBreakReminderMinutes(mins)
                 },
+                fuelAssistantEnabled = fuelAssistantEnabled,
+                onFuelAssistantEnabled = { enabled ->
+                    fuelAssistantEnabled = enabled
+                    settingsStore?.setFuelAssistantEnabled(enabled)
+                },
+                fuelTankRangeKm = fuelTankRangeKm,
+                onFuelTankRangeKm = { km ->
+                    fuelTankRangeKm = km
+                    settingsStore?.setFuelTankRangeKm(km)
+                },
                 weatherLocationGranted = hasWeatherLocation,
                 onRequestLocationPermission = onRequestLocationPermission,
                 onShareLogs = onShareLogs,
@@ -286,6 +307,19 @@ fun App(
             )
         } else {
             val liveDashState = liveXmaxController?.state?.collectAsState()?.value
+            val liveFuelMeters = liveXmaxController?.fuelRiddenMeters?.collectAsState()?.value
+            LaunchedEffect(liveFuelMeters) {
+                if (liveFuelMeters != null && liveFuelMeters != fuelRiddenMeters) {
+                    fuelRiddenMeters = liveFuelMeters
+                }
+            }
+            val effectiveRiddenMeters = liveFuelMeters ?: fuelRiddenMeters
+            val fuelSnapshot = XmaxFuelAssistant.snapshot(
+                enabled = fuelAssistantEnabled,
+                tankRangeKm = fuelTankRangeKm,
+                riddenMeters = effectiveRiddenMeters,
+                lastResetAtMs = fuelLastResetAtMs,
+            )
             HomeScreen(
                 state = state,
                 liveDashState = liveDashState,
@@ -319,6 +353,18 @@ fun App(
                 channelBusyHint = busyHint,
                 streetCrossInstalled = streetCrossInstalled,
                 onOpenBusyChannelSettings = onOpenBusyChannelSettings,
+                fuelSnapshot = fuelSnapshot,
+                onResetFullTank = {
+                    val resetAt = nowMs()
+                    fuelRiddenMeters = 0L
+                    fuelLastResetAtMs = resetAt
+                    settingsStore?.setFuelRiddenMeters(0L)
+                    settingsStore?.setFuelLastResetAtMs(resetAt)
+                    liveXmaxController?.syncFuelFromStorage(0L, resetAt)
+                },
+                onFindNearbyGasStation = onFindNearbyGasStation,
+                onOpenGasStation = onOpenGasStation,
+                onRequestLocationPermission = onRequestLocationPermission,
             )
         }
     }

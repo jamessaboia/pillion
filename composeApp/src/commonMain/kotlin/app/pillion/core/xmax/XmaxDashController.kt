@@ -58,6 +58,12 @@ class XmaxDashController(
     private val localClockProvider: () -> Pair<Int, Int>? = { null },
     private val sunsetAlertsEnabledProvider: () -> Boolean = { true },
     private val breakReminderMinutesProvider: () -> Int = { XmaxTouringCopilot.DEFAULT_BREAK_INTERVAL_MINUTES },
+    initialFuelRiddenMeters: Long = 0L,
+    initialFuelLastResetAtMs: Long = 0L,
+    private val fuelEnabledProvider: () -> Boolean = { true },
+    private val fuelTankRangeKmProvider: () -> Int = { XmaxFuelAssistant.DEFAULT_TANK_RANGE_KM },
+    private val onFuelRiddenMetersPersist: (Long) -> Unit = {},
+    private val onFuelAlertTriggered: ((XmaxFuelAlert) -> Unit)? = null,
 ) {
     private val _state = MutableStateFlow(
         XmaxDashState(
@@ -72,6 +78,10 @@ class XmaxDashController(
     private val _roadBarText = MutableStateFlow(formatXmaxRoadBarText(_state.value, stringsProvider()))
     /** Live string mirrored to Yamaha's native bottom bar (`CUR_ROAD_NAME_UPDATE svc=3`). */
     val roadBarText: StateFlow<String> = _roadBarText.asStateFlow()
+
+    private val _fuelRiddenMeters = MutableStateFlow(initialFuelRiddenMeters.coerceAtLeast(0L))
+    /** Live ridden meters since the last "Full tank" reset (observed by Phone Home only). */
+    val fuelRiddenMeters: StateFlow<Long> = _fuelRiddenMeters.asStateFlow()
 
     private val spotifyDownLock = Any()
     private var pendingSpotifyDownSeq: Long = 0L
@@ -100,6 +110,10 @@ class XmaxDashController(
     private val touringAlertLock = Any()
     private val sunsetAlertTracker = XmaxSunsetAlertTracker()
     private val breakReminderTracker = XmaxBreakReminderTracker()
+    private val fuelTracker = XmaxFuelTracker(
+        initialRiddenMeters = initialFuelRiddenMeters,
+        initialLastResetAtMs = initialFuelLastResetAtMs,
+    )
 
     @Volatile private var lastNavButtonAtMs: Long? = null
     @Volatile private var lastNavServiceType: Int? = null
@@ -756,6 +770,65 @@ class XmaxDashController(
         flashRoadBarText(barText, ROAD_BAR_TOURING_ALERT_DURATION_MS)
     }
 
+    /** Synchronizes fuel accumulator when the rider taps "Full tank" on Phone Home during a live session. */
+    fun syncFuelFromStorage(riddenMeters: Long, lastResetAtMs: Long) {
+        val currentMeters = synchronized(touringAlertLock) {
+            fuelTracker.syncFromStorage(riddenMeters, lastResetAtMs)
+            fuelTracker.currentRiddenMeters
+        }
+        _fuelRiddenMeters.value = currentMeters
+    }
+
+    /** Feeds passive GPS coordinates as distance fallback ONLY when `svc=65` has been silent > 15 s. */
+    fun onPassiveGpsLocation(point: XmaxGeoPoint) {
+        val tick = synchronized(touringAlertLock) {
+            val result = fuelTracker.onGpsSample(
+                point = point,
+                nowMs = nowMs(),
+                enabled = fuelEnabledProvider(),
+                tankRangeKm = fuelTankRangeKmProvider(),
+                nav = _state.value.navGuidance,
+            )
+            result to fuelTracker.currentRiddenMeters
+        }
+        _fuelRiddenMeters.value = tick.second
+        tick.first.persistRiddenMeters?.let { runCatching { onFuelRiddenMetersPersist(it) } }
+        tick.first.alert?.let(::dispatchFuelAlert)
+    }
+
+    /** Persists any remaining unpersisted ridden meters cleanly on session stop. */
+    fun flushFuelRiddenMeters() {
+        val meters = synchronized(touringAlertLock) { fuelTracker.flushRiddenMeters() }
+        if (meters != null) {
+            runCatching { onFuelRiddenMetersPersist(meters) }
+        }
+    }
+
+    /** Flashes a formatted ASCII-safe fuel alert (`<= 64 B`) onto Yamaha's native `svc=3` bottom bar. */
+    fun flashFuelAlert(alert: XmaxFuelAlert, nearestStationKm: Double? = null) {
+        val barText = XmaxFuelAssistant.formatRoadBarAlert(
+            alert = alert,
+            nearestStationKm = nearestStationKm,
+            strings = stringsProvider(),
+        )
+        Logger.d("xmax-dash: fuel alert via svc=3 -> $barText")
+        flashRoadBarText(barText, ROAD_BAR_TOURING_ALERT_DURATION_MS)
+    }
+
+    /** Simulator helper to preview fuel alerts (with or without nearby Overpass station) on `svc=3`. */
+    fun simulateFuelAlert(alert: XmaxFuelAlert, nearestStationKm: Double? = null) {
+        flashFuelAlert(alert, nearestStationKm)
+    }
+
+    private fun dispatchFuelAlert(alert: XmaxFuelAlert) {
+        val callback = onFuelAlertTriggered
+        if (callback != null) {
+            runCatching { callback(alert) }.onFailure { flashFuelAlert(alert, null) }
+        } else {
+            flashFuelAlert(alert, null)
+        }
+    }
+
     /** Updates live Google Maps Turn-by-Turn navigation guidance shown in the Hero Card & `svc=3` bar. */
     fun updateNavigation(guidance: XmaxNavGuidance?) {
         val cleaned = guidance?.let {
@@ -768,7 +841,10 @@ class XmaxDashController(
         }?.takeIf { it.distance.isNotBlank() || it.instruction.isNotBlank() || it.roadName.isNotBlank() }
 
         if (cleaned == null) {
-            synchronized(touringAlertLock) { sunsetAlertTracker.onNavigationCleared() }
+            synchronized(touringAlertLock) {
+                sunsetAlertTracker.onNavigationCleared()
+                fuelTracker.onNavigationCleared()
+            }
         }
         val nowMinutes = localClockProvider()?.second
         _state.update { current ->
@@ -786,6 +862,16 @@ class XmaxDashController(
         }
         syncRoadBarText()
         evaluateTouringAlerts()
+        val fuelAlert = synchronized(touringAlertLock) {
+            fuelTracker.onNavigationUpdated(
+                nav = cleaned,
+                enabled = fuelEnabledProvider(),
+                tankRangeKm = fuelTankRangeKmProvider(),
+            )
+        }
+        if (fuelAlert != null) {
+            dispatchFuelAlert(fuelAlert)
+        }
     }
 
     /** Updates whether Android Notification Access is granted for live Spotify + Maps TBT. */
@@ -1338,18 +1424,33 @@ class XmaxDashController(
         }
         logLine?.let { Logger.d(it) }
 
-        val triggeredBreakMinutes = synchronized(touringAlertLock) {
-            breakReminderTracker.onSpeedSample(
+        val now = nowMs()
+        val (triggeredBreakMinutes, fuelTick, currentFuelMeters) = synchronized(touringAlertLock) {
+            val breakMins = breakReminderTracker.onSpeedSample(
                 speedValue = parsed.value,
-                nowMs = nowMs(),
+                nowMs = now,
                 intervalMinutes = breakReminderMinutesProvider(),
             )
+            val tick = fuelTracker.onSpeedSample(
+                speedValue = parsed.value,
+                unit = parsed.unit,
+                nowMs = now,
+                enabled = fuelEnabledProvider(),
+                tankRangeKm = fuelTankRangeKmProvider(),
+                nav = _state.value.navGuidance,
+            )
+            Triple(breakMins, tick, fuelTracker.currentRiddenMeters)
         }
+        if (_fuelRiddenMeters.value != currentFuelMeters) {
+            _fuelRiddenMeters.value = currentFuelMeters
+        }
+        fuelTick.persistRiddenMeters?.let { runCatching { onFuelRiddenMetersPersist(it) } }
         if (triggeredBreakMinutes != null) {
             val barText = XmaxTouringCopilot.formatXmaxBreakBarText(triggeredBreakMinutes, stringsProvider())
             Logger.d("xmax-dash: break reminder (${triggeredBreakMinutes}m) via svc=3 -> $barText")
             flashRoadBarText(barText, ROAD_BAR_TOURING_ALERT_DURATION_MS)
         }
+        fuelTick.alert?.let(::dispatchFuelAlert)
     }
 
     private fun onOtherNativeSelectCommand(serviceType: Int) {

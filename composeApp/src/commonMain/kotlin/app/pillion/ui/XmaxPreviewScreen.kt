@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import app.pillion.core.i18n.AppStrings
 import app.pillion.core.xmax.XmaxDashController
 import app.pillion.core.xmax.XmaxDashState
+import app.pillion.core.xmax.XmaxFuelAlert
 import app.pillion.core.xmax.XmaxManeuverIcon
 import app.pillion.core.xmax.XmaxNavGuidance
 import app.pillion.core.xmax.XmaxNowPlaying
@@ -578,6 +579,49 @@ internal fun XmaxPreviewScreen(
                         selected = false,
                         onClick = { controller.simulateBreakReminder(90) },
                         label = { Text(strings.previewChipBreak90) },
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    strings.previewFuelLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            controller.simulateFuelAlert(
+                                XmaxFuelAlert.LowRange(estimatedRemainingKm = 55, critical = false),
+                            )
+                        },
+                        label = { Text(strings.previewChipFuelLow) },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            controller.simulateFuelAlert(
+                                XmaxFuelAlert.RouteExceedsRange(
+                                    estimatedRemainingKm = 110,
+                                    remainingRouteKm = 168,
+                                ),
+                            )
+                        },
+                        label = { Text(strings.previewChipFuelRoute) },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            controller.simulateFuelAlert(
+                                XmaxFuelAlert.LowRange(estimatedRemainingKm = 55, critical = false),
+                                nearestStationKm = 4.0,
+                            )
+                        },
+                        label = { Text(strings.previewChipFuelStation) },
                     )
                 }
 

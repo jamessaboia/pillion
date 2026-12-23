@@ -23,7 +23,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.style.TextOverflow
+import app.pillion.core.i18n.AppLanguage
+import app.pillion.core.i18n.detectSystemLanguage
+import app.pillion.core.xmax.XmaxFuelSnapshot
+import app.pillion.core.xmax.XmaxGasStation
+import app.pillion.core.xmax.XmaxGasStationLookup
+import app.pillion.core.xmax.XmaxGasStationLookupResult
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,6 +92,11 @@ internal fun HomeScreen(
     channelBusyHint: Boolean = false,
     streetCrossInstalled: Boolean = false,
     onOpenBusyChannelSettings: (() -> Unit)? = null,
+    fuelSnapshot: XmaxFuelSnapshot? = null,
+    onResetFullTank: (() -> Unit)? = null,
+    onFindNearbyGasStation: (suspend () -> XmaxGasStationLookupResult)? = null,
+    onOpenGasStation: ((XmaxGasStation) -> Unit)? = null,
+    onRequestLocationPermission: (() -> Unit)? = null,
 ) {
     val strings = AppStrings.current()
     var showRestrictedAccessDialog by remember { mutableStateOf(false) }
@@ -126,11 +143,26 @@ internal fun HomeScreen(
                         },
                         onSetupLiveMap = onOpenDashSetup,
                     )
+                    if (fuelSnapshot != null && fuelSnapshot.enabled && onResetFullTank != null) {
+                        Spacer(Modifier.height(14.dp))
+                        XmaxFuelRangeCard(
+                            strings = strings,
+                            snapshot = fuelSnapshot,
+                            onResetFullTank = onResetFullTank,
+                            onFindNearbyGasStation = onFindNearbyGasStation,
+                            onOpenGasStation = onOpenGasStation,
+                            onRequestLocationPermission = onRequestLocationPermission,
+                        )
+                    }
                     Spacer(Modifier.height(14.dp))
                     ConnectGuide(strings = strings, collapseByDefault = allChecklistReady)
                 }
             } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     StatusDisplay(
                         state = state,
                         liveDashState = liveDashState,
@@ -140,6 +172,17 @@ internal fun HomeScreen(
                         streetCrossInstalled = streetCrossInstalled,
                         onOpenBusyChannelSettings = onOpenBusyChannelSettings,
                     )
+                    if (fuelSnapshot != null && fuelSnapshot.enabled && onResetFullTank != null) {
+                        Spacer(Modifier.height(14.dp))
+                        XmaxFuelRangeCard(
+                            strings = strings,
+                            snapshot = fuelSnapshot,
+                            onResetFullTank = onResetFullTank,
+                            onFindNearbyGasStation = onFindNearbyGasStation,
+                            onOpenGasStation = onOpenGasStation,
+                            onRequestLocationPermission = onRequestLocationPermission,
+                        )
+                    }
                 }
             }
         }
@@ -744,4 +787,262 @@ private fun StepRow(number: Int, text: String) {
 private fun formatFps(fps: Double): String {
     val rounded = (fps * 10).toInt()
     return "${rounded / 10}.${rounded % 10}"
+}
+
+@Composable
+private fun XmaxFuelRangeCard(
+    strings: Strings,
+    snapshot: XmaxFuelSnapshot,
+    onResetFullTank: () -> Unit,
+    onFindNearbyGasStation: (suspend () -> XmaxGasStationLookupResult)?,
+    onOpenGasStation: ((XmaxGasStation) -> Unit)?,
+    onRequestLocationPermission: (() -> Unit)?,
+) {
+    val scope = rememberCoroutineScope()
+    var searchingStation by remember { mutableStateOf(false) }
+    var lookupResult by remember { mutableStateOf<XmaxGasStationLookupResult?>(null) }
+    var justReset by remember { mutableStateOf(false) }
+
+    LaunchedEffect(justReset) {
+        if (justReset) {
+            delay(2_200L)
+            justReset = false
+        }
+    }
+
+    val accentColor = when {
+        !snapshot.calibrated -> MaterialTheme.colorScheme.primary
+        snapshot.criticalRange -> Color(0xFFEF4444)
+        snapshot.lowRange -> Color(0xFFF59E0B)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val borderColor = when {
+        snapshot.criticalRange -> Color(0xAAEF4444)
+        snapshot.lowRange -> Color(0xAAF59E0B)
+        else -> MaterialTheme.colorScheme.outline
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(width = if (snapshot.lowRange) 1.5.dp else 1.dp, color = borderColor),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(15.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.LocalGasStation,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        strings.homeFuelCardTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                if (snapshot.calibrated) {
+                    Text(
+                        "${strings.homeFuelRemainingPrefix}${snapshot.remainingKmRounded}${strings.homeFuelRemainingSuffix}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            if (snapshot.calibrated) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(snapshot.fractionRemaining.coerceIn(0.02f, 1f))
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accentColor),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (justReset) {
+                        strings.homeFuelResetDoneHint
+                    } else {
+                        "${strings.homeFuelRiddenPrefix}${snapshot.riddenKmRounded} km${strings.homeFuelOfTankPrefix}${snapshot.tankRangeKm} km"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (justReset) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (justReset) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            } else {
+                Text(
+                    strings.homeFuelUncalibratedHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        onResetFullTank()
+                        justReset = true
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(strings.homeFuelFullTankBtn, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                if (onFindNearbyGasStation != null) {
+                    OutlinedButton(
+                        onClick = {
+                            if (!searchingStation) {
+                                searchingStation = true
+                                lookupResult = null
+                                scope.launch {
+                                    val result = runCatching { onFindNearbyGasStation() }
+                                        .getOrDefault(XmaxGasStationLookupResult.NetworkError)
+                                    lookupResult = result
+                                    searchingStation = false
+                                }
+                            }
+                        },
+                        enabled = !searchingStation,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(strings.homeFuelNearbyGasBtn, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+
+            if (searchingStation) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                    Text(
+                        strings.homeFuelSearchingGas,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                val res = lookupResult
+                if (res != null) {
+                    Spacer(Modifier.height(10.dp))
+                    when (res) {
+                        is XmaxGasStationLookupResult.Found -> {
+                            val station = res.station
+                            val useComma = detectSystemLanguage() == AppLanguage.PT_BR
+                            val distLabel = XmaxGasStationLookup.formatDistance(station.distanceKm, useCommaDecimal = useComma)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Place,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                station.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                distLabel,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    }
+                                    if (onOpenGasStation != null) {
+                                        Spacer(Modifier.width(8.dp))
+                                        TextButton(onClick = { onOpenGasStation(station) }) {
+                                            Text(strings.homeFuelOpenRouteBtn, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        XmaxGasStationLookupResult.NoLocationPermission -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .let { m -> if (onRequestLocationPermission != null) m.clickable(onClick = onRequestLocationPermission) else m },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    strings.homeFuelNeedLocation,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFF59E0B),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (onRequestLocationPermission != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        strings.xmaxActionEnable,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                        XmaxGasStationLookupResult.NoLocationFix,
+                        XmaxGasStationLookupResult.NotFound,
+                        XmaxGasStationLookupResult.NetworkError,
+                        -> {
+                            Text(
+                                strings.homeFuelNoGasFound,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

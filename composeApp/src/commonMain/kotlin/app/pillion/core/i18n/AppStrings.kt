@@ -63,6 +63,12 @@ interface Strings {
     val roadBarSunsetInPrefix: String
     val roadBarArrivalAfterSunset: String
     val roadBarBreakPrefix: String
+    val roadBarFuelRefuelAheadPrefix: String
+    val roadBarFuelRefuelShortPrefix: String
+    val roadBarFuelLeftSuffix: String
+    val roadBarFuelLowPrefix: String
+    val roadBarFuelLowShortPrefix: String
+    val roadBarFuelStationPrefix: String
     val tftShortcutGoingHome: String
     val tftShortcutGoingWork: String
     val tftShortcutHomeNotSetTitle: String
@@ -151,6 +157,20 @@ interface Strings {
     val homeConnectedControlsHint: String
     val homeDashSelectAppError: String
     val homeDashUnavailableAppError: String
+    val homeFuelCardTitle: String
+    val homeFuelRemainingPrefix: String
+    val homeFuelRemainingSuffix: String
+    val homeFuelRiddenPrefix: String
+    val homeFuelOfTankPrefix: String
+    val homeFuelUncalibratedHint: String
+    val homeFuelFullTankBtn: String
+    val homeFuelNearbyGasBtn: String
+    val homeFuelSearchingGas: String
+    val homeFuelNoGasFound: String
+    val homeFuelNeedLocation: String
+    val homeFuelOpenRouteBtn: String
+    val homeFuelStationFallbackName: String
+    val homeFuelResetDoneHint: String
 
     // ---- HomeScreen XMAX Dash Readiness Checklist & Restricted Settings Dialog ----
     val xmaxChecklistTitle: String
@@ -207,6 +227,10 @@ interface Strings {
     val previewChipAfterSunset: String
     val previewChipSunset45: String
     val previewChipBreak90: String
+    val previewFuelLabel: String
+    val previewChipFuelLow: String
+    val previewChipFuelRoute: String
+    val previewChipFuelStation: String
 
     // ---- DashOnboarding (Wireless Debugging for Live Map) ----
     val dashOnboardCloseCd: String
@@ -336,6 +360,10 @@ interface Strings {
     val settingsBreakTitle: String
     val settingsBreakSub: String
     val settingsBreakOff: String
+    val settingsFuelTitle: String
+    val settingsFuelSub: String
+    val settingsFuelTankRangeTitle: String
+    val settingsFuelTankRangeSub: String
     val settingsDiagSection: String
     val settingsShareLogs: String
     val settingsShareLogsSub: String
@@ -416,6 +444,12 @@ object StringsEn : Strings {
     override val roadBarSunsetInPrefix = "! Sunset in "
     override val roadBarArrivalAfterSunset = "! Arrival after sunset"
     override val roadBarBreakPrefix = "Break recommended · "
+    override val roadBarFuelRefuelAheadPrefix = "! Refuel ahead · ~"
+    override val roadBarFuelRefuelShortPrefix = "! Refuel (~"
+    override val roadBarFuelLeftSuffix = "km left"
+    override val roadBarFuelLowPrefix = "! Low range · ~"
+    override val roadBarFuelLowShortPrefix = "! Low range ~"
+    override val roadBarFuelStationPrefix = " · Gas "
     override val tftShortcutGoingHome = "GOING HOME"
     override val tftShortcutGoingWork = "GOING TO WORK"
     override val tftShortcutHomeNotSetTitle = "HOME NOT SET"
@@ -501,6 +535,20 @@ object StringsEn : Strings {
     override val homeConnectedControlsHint = "Handlebar: ▼ Next · ▲ Open · ▼▼ Menu"
     override val homeDashSelectAppError = "Select an app to display in Settings before starting Virtual Display."
     override val homeDashUnavailableAppError = "The selected app is unavailable. Choose another app in Settings."
+    override val homeFuelCardTitle = "Estimated Fuel Range"
+    override val homeFuelRemainingPrefix = "~"
+    override val homeFuelRemainingSuffix = " km left"
+    override val homeFuelRiddenPrefix = "Ridden "
+    override val homeFuelOfTankPrefix = " of "
+    override val homeFuelUncalibratedHint = "Tap Full tank when you refuel to track estimated range and get route alerts."
+    override val homeFuelFullTankBtn = "Full tank"
+    override val homeFuelNearbyGasBtn = "Nearby gas"
+    override val homeFuelSearchingGas = "Finding nearest gas station…"
+    override val homeFuelNoGasFound = "No gas station found nearby right now."
+    override val homeFuelNeedLocation = "Allow location access to find nearby gas stations."
+    override val homeFuelOpenRouteBtn = "Open route"
+    override val homeFuelStationFallbackName = "Gas station"
+    override val homeFuelResetDoneHint = "Tank reset!"
 
     override val xmaxChecklistTitle = "Pre-Ride Readiness"
     override val xmaxNotifTitle = "Media & Navigation (Spotify & Routes)"
@@ -555,6 +603,10 @@ object StringsEn : Strings {
     override val previewChipAfterSunset = "ETA dusk"
     override val previewChipSunset45 = "Sunset 45m"
     override val previewChipBreak90 = "Break 1h30"
+    override val previewFuelLabel = "Fuel range alerts (bottom bar)"
+    override val previewChipFuelLow = "Low ~55km"
+    override val previewChipFuelRoute = "Refuel route"
+    override val previewChipFuelStation = "With gas 4km"
 
     override val dashOnboardCloseCd = "Close setup"
     override val dashOnboardWifiBannerTitle = "Connect to Wi-Fi for 30 seconds"
@@ -680,6 +732,10 @@ object StringsEn : Strings {
     override val settingsBreakTitle = "Break reminder"
     override val settingsBreakSub = "Shows one gentle reminder on the bottom bar after continuous riding. Resets automatically after a 10-min stop."
     override val settingsBreakOff = "Off"
+    override val settingsFuelTitle = "Fuel range assistant"
+    override val settingsFuelSub = "Estimates remaining range after tapping Full tank and shows a brief alert on the dash bottom bar if range gets low or shorter than your Google Maps route."
+    override val settingsFuelTankRangeTitle = "Estimated full-tank range"
+    override val settingsFuelTankRangeSub = "Typical Yamaha XMAX 300 touring range is around 330 km per full tank."
     override val settingsDiagSection = "Diagnostics"
     override val settingsShareLogs = "Share diagnostic logs"
     override val settingsShareLogsSub = "Exports technical log bundle (.zip) for troubleshooting"
@@ -694,7 +750,7 @@ object StringsEn : Strings {
     override val licenseDialogRequiredNotice = "Required Notice: Copyright 2026 the Pillion authors"
     override val licenseDialogUrlLabel = "View PolyForm 1.0.0 license"
     override val licenseDialogThirdPartyTitle = "Third-Party Components"
-    override val licenseDialogThirdPartyBody = "Includes open-source libraries: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only), and sdl_android / bson_java_port (BSD-3-Clause). Weather data by Open-Meteo.com (CC BY 4.0). Address search by Photon / OpenStreetMap (ODbL)."
+    override val licenseDialogThirdPartyBody = "Includes open-source libraries: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only), and sdl_android / bson_java_port (BSD-3-Clause). Weather data by Open-Meteo.com (CC BY 4.0). Address search & nearby gas stations by Photon / OpenStreetMap (ODbL)."
     override val licenseDialogSourceLink = "Upstream Pillion source code"
     override val licenseDialogClose = "Close"
 }
@@ -753,6 +809,12 @@ object StringsPtBr : Strings {
     override val roadBarSunsetInPrefix = "! Por do sol em "
     override val roadBarArrivalAfterSunset = "! Chegada apos por do sol"
     override val roadBarBreakPrefix = "Pausa recomendada · "
+    override val roadBarFuelRefuelAheadPrefix = "! Abastecer antes · ~"
+    override val roadBarFuelRefuelShortPrefix = "! Abastecer (~"
+    override val roadBarFuelLeftSuffix = "km rest."
+    override val roadBarFuelLowPrefix = "! Autonomia baixa · ~"
+    override val roadBarFuelLowShortPrefix = "! Autonomia ~"
+    override val roadBarFuelStationPrefix = " · Posto "
     override val tftShortcutGoingHome = "INDO PARA CASA"
     override val tftShortcutGoingWork = "INDO AO TRABALHO"
     override val tftShortcutHomeNotSetTitle = "CASA NÃO SALVA"
@@ -838,6 +900,20 @@ object StringsPtBr : Strings {
     override val homeConnectedControlsHint = "Punho: ▼ Próximo · ▲ Abrir · ▼▼ Menu"
     override val homeDashSelectAppError = "Escolha um app em Configurações antes de iniciar o Virtual Display."
     override val homeDashUnavailableAppError = "O app selecionado não está disponível. Escolha outro em Configurações."
+    override val homeFuelCardTitle = "Autonomia de Combustível"
+    override val homeFuelRemainingPrefix = "~"
+    override val homeFuelRemainingSuffix = " km restantes"
+    override val homeFuelRiddenPrefix = "Rodados "
+    override val homeFuelOfTankPrefix = " de "
+    override val homeFuelUncalibratedHint = "Toque em Tanque cheio ao abastecer para acompanhar sua autonomia e receber avisos na rota."
+    override val homeFuelFullTankBtn = "Tanque cheio"
+    override val homeFuelNearbyGasBtn = "Posto próximo"
+    override val homeFuelSearchingGas = "Buscando posto próximo…"
+    override val homeFuelNoGasFound = "Nenhum posto encontrado por perto agora."
+    override val homeFuelNeedLocation = "Permita a localização para encontrar postos próximos."
+    override val homeFuelOpenRouteBtn = "Ir no mapa"
+    override val homeFuelStationFallbackName = "Posto de combustível"
+    override val homeFuelResetDoneHint = "Tanque zerado!"
 
     override val xmaxChecklistTitle = "Checklist de Viagem"
     override val xmaxNotifTitle = "Mídia e Navegação (Spotify e Rotas)"
@@ -892,6 +968,10 @@ object StringsPtBr : Strings {
     override val previewChipAfterSunset = "Chegada noite"
     override val previewChipSunset45 = "Pôr sol 45m"
     override val previewChipBreak90 = "Pausa 1h30"
+    override val previewFuelLabel = "Alertas de combustível (barra inferior)"
+    override val previewChipFuelLow = "Baixa ~55km"
+    override val previewChipFuelRoute = "Rota maior"
+    override val previewChipFuelStation = "Com posto 4km"
 
     override val dashOnboardCloseCd = "Fechar configuração"
     override val dashOnboardWifiBannerTitle = "Conecte-se ao Wi-Fi por 30 segundos"
@@ -1017,6 +1097,10 @@ object StringsPtBr : Strings {
     override val settingsBreakTitle = "Lembrete de pausa"
     override val settingsBreakSub = "Mostra 1 aviso discreto na barra inferior após pilotar sem parar. Zera sozinho após uma parada de 10 min."
     override val settingsBreakOff = "Deslig."
+    override val settingsFuelTitle = "Assistente de combustível"
+    override val settingsFuelSub = "Estima a autonomia restante após tocar em Tanque cheio e mostra um aviso rápido na barra inferior do painel se o alcance ficar baixo ou menor que a rota no Google Maps."
+    override val settingsFuelTankRangeTitle = "Autonomia estimada do tanque"
+    override val settingsFuelTankRangeSub = "Na Yamaha XMAX 300, um tanque cheio rende em média cerca de 330 km."
     override val settingsDiagSection = "Diagnóstico"
     override val settingsShareLogs = "Exportar logs de diagnóstico"
     override val settingsShareLogsSub = "Exporta o registro técnico (.zip) para suporte e diagnóstico"
@@ -1031,7 +1115,7 @@ object StringsPtBr : Strings {
     override val licenseDialogRequiredNotice = "Required Notice: Copyright 2026 the Pillion authors"
     override val licenseDialogUrlLabel = "Ver licença PolyForm 1.0.0 completa"
     override val licenseDialogThirdPartyTitle = "Componentes de Terceiros"
-    override val licenseDialogThirdPartyBody = "Inclui bibliotecas open-source: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only) e sdl_android / bson_java_port (BSD-3-Clause). Dados meteorológicos por Open-Meteo.com (CC BY 4.0). Busca de endereços por Photon / OpenStreetMap (ODbL)."
+    override val licenseDialogThirdPartyBody = "Inclui bibliotecas open-source: libadb-android (Apache-2.0), Conscrypt (Apache-2.0), Bouncy Castle bcpkix (MIT), SPAKE2 (LGPL-3.0-only) e sdl_android / bson_java_port (BSD-3-Clause). Dados meteorológicos por Open-Meteo.com (CC BY 4.0). Busca de endereços e postos próximos por Photon / OpenStreetMap (ODbL)."
     override val licenseDialogSourceLink = "Código-fonte upstream (Pillion)"
     override val licenseDialogClose = "Fechar"
 }

@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import app.pillion.core.xmax.XmaxAddressAutocomplete
 import app.pillion.core.xmax.XmaxAddressSuggestion
 import app.pillion.core.xmax.XmaxAutoStopPolicy
+import app.pillion.core.xmax.XmaxFuelAssistant
 import app.pillion.core.xmax.XmaxResolvedPlace
 import app.pillion.core.xmax.XmaxShortcutNavApp
 import app.pillion.core.xmax.XmaxShortcutNavUri
@@ -100,6 +101,10 @@ internal fun SettingsScreen(
     onSunsetAlertsEnabled: (Boolean) -> Unit = {},
     breakReminderMinutes: Int = XmaxTouringCopilot.DEFAULT_BREAK_INTERVAL_MINUTES,
     onBreakReminderMinutes: (Int) -> Unit = {},
+    fuelAssistantEnabled: Boolean = true,
+    onFuelAssistantEnabled: (Boolean) -> Unit = {},
+    fuelTankRangeKm: Int = XmaxFuelAssistant.DEFAULT_TANK_RANGE_KM,
+    onFuelTankRangeKm: (Int) -> Unit = {},
     weatherLocationGranted: Boolean = true,
     onRequestLocationPermission: (() -> Unit)? = null,
     onShareLogs: (() -> Unit)? = null,
@@ -385,6 +390,40 @@ internal fun SettingsScreen(
                                 if (mins == 0) strings.settingsBreakOff
                                 else XmaxTouringCopilot.formatBreakDurationShort(mins),
                             )
+                        }
+                    }
+                }
+            }
+            GroupDivider()
+            ToggleRow(
+                label = strings.settingsFuelTitle,
+                subtitle = strings.settingsFuelSub,
+                checked = fuelAssistantEnabled,
+                onCheckedChange = onFuelAssistantEnabled,
+            )
+            if (fuelAssistantEnabled) {
+                Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                    Text(
+                        strings.settingsFuelTankRangeTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        strings.settingsFuelTankRangeSub,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        val ranges = XmaxFuelAssistant.VALID_TANK_RANGE_OPTIONS_KM
+                        ranges.forEachIndexed { index, km ->
+                            SegmentedButton(
+                                selected = fuelTankRangeKm == km,
+                                onClick = { onFuelTankRangeKm(km) },
+                                shape = SegmentedButtonDefaults.itemShape(index, ranges.size),
+                            ) {
+                                Text("${km}km")
+                            }
                         }
                     }
                 }

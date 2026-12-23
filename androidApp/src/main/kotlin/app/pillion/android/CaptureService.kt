@@ -347,6 +347,25 @@ class CaptureService : Service() {
             localClockProvider = { XmaxWeatherMonitor.currentLocalDayAndMinutes() },
             sunsetAlertsEnabledProvider = { settingsStore.sunsetAlertsEnabled() },
             breakReminderMinutesProvider = { settingsStore.breakReminderMinutes() },
+            initialFuelRiddenMeters = settingsStore.fuelRiddenMeters(),
+            initialFuelLastResetAtMs = settingsStore.fuelLastResetAtMs(),
+            fuelEnabledProvider = { settingsStore.fuelAssistantEnabled() },
+            fuelTankRangeKmProvider = { settingsStore.fuelTankRangeKm() },
+            onFuelRiddenMetersPersist = { meters -> settingsStore.setFuelRiddenMeters(meters) },
+            onFuelAlertTriggered = { alert ->
+                scope.launch(Dispatchers.IO) {
+                    val nearestKm = withTimeoutOrNull(FUEL_ALERT_STATION_LOOKUP_TIMEOUT_MS) {
+                        val lookup = XmaxOverpassClient.findNearbyStations(
+                            context = applicationContext,
+                            forAutoAlert = true,
+                        )
+                        (lookup as? app.pillion.core.xmax.XmaxGasStationLookupResult.Found)?.station?.distanceKm
+                    }
+                    if (!stopping) {
+                        controllerRef?.flashFuelAlert(alert, nearestKm)
+                    }
+                }
+            },
         )
         controllerRef = controller
         _xmaxController.value = controller
@@ -375,6 +394,9 @@ class CaptureService : Service() {
                 delay(TOURING_ALERT_TICK_MS)
                 if (stopping) break
                 controller.evaluateTouringAlerts()
+                XmaxOverpassClient.readPassiveGeoPoint(applicationContext)?.let { pt ->
+                    controller.onPassiveGpsLocation(pt)
+                }
             }
         }
         startAutoStopWatchdog(settingsStore)
@@ -804,6 +826,7 @@ class CaptureService : Service() {
             return
         }
         stopping = true
+        runCatching { _xmaxController.value?.flushFuelRiddenMeters() }
         screenReceiver?.let { runCatching { unregisterReceiver(it) } }
         screenReceiver = null
         xmaxBatteryMonitor?.stop()
@@ -926,6 +949,7 @@ class CaptureService : Service() {
         private const val AUTO_PROMOTE_COOLDOWN_MS = 5000L
         private const val CLEANUP_JOIN_TIMEOUT_MS = 3_000L
         private const val TOURING_ALERT_TICK_MS = 60_000L
+        private const val FUEL_ALERT_STATION_LOOKUP_TIMEOUT_MS = 2_500L
         private const val XMAX_LIVE_MAP_QUALITY = 48
         /**
          * Cap Live Map to ~5 fps with a guaranteed 65 ms post-ACK breathing gap so the Yamaha

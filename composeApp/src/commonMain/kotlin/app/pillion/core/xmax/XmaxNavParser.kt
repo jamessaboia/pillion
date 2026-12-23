@@ -116,15 +116,17 @@ object XmaxNavParser {
         if (NON_NAV_KEYWORDS.any { combinedFolded.contains(it) }) return null
 
         // Separate ETA candidates from maneuver/street lines.
-        val eta = pickEta(subText, infoText, text, bigText, remoteCleaned)
+        val etaCandidates = collectEtaCandidates(subText, infoText, text, bigText, remoteCleaned)
+        val eta = etaCandidates.firstOrNull().orEmpty()
 
-        // Primary candidates excluding the chosen ETA line so trip total distance ("5,4 km") doesn't
+        // Primary candidates excluding ETA lines so trip total distance ("5,4 km") doesn't
         // get mistaken for next-turn distance ("350 m").
+        val etaSet = etaCandidates.toSet()
         val primaryLines = buildList {
-            if (title.isNotBlank() && title != eta) add(title)
-            if (text.isNotBlank() && text != eta) add(text)
-            if (bigText.isNotBlank() && bigText != eta) add(bigText)
-            remoteCleaned.filter { it != eta }.forEach { add(it) }
+            if (title.isNotBlank() && title !in etaSet) add(title)
+            if (text.isNotBlank() && text !in etaSet) add(text)
+            if (bigText.isNotBlank() && bigText !in etaSet) add(bigText)
+            remoteCleaned.filter { it !in etaSet }.forEach { add(it) }
         }.distinct()
 
         if (primaryLines.isEmpty()) return null
@@ -153,7 +155,7 @@ object XmaxNavParser {
 
         if (distance.isBlank() && instruction.isBlank() && roadName.isBlank()) return null
 
-        val etaDetails = parseEtaDetails(eta)
+        val etaDetails = mergeEtaDetails(etaCandidates)
         return XmaxNavGuidance(
             distance = distance,
             instruction = instruction.ifBlank { roadName },
@@ -175,6 +177,35 @@ object XmaxNavParser {
         val arrivalMinutesOfDay: Int? = null,
         val remainingDurationMinutes: Int? = null,
     )
+
+    private fun mergeEtaDetails(candidates: List<String>): ParsedEtaDetails {
+        var remDistText: String? = null
+        var remDistKm: Double? = null
+        var arrivalTimeText: String? = null
+        var arrivalMinutes: Int? = null
+        var durationMinutes: Int? = null
+        for (line in candidates) {
+            val d = parseEtaDetails(line)
+            if (remDistKm == null && d.remainingDistanceKm != null) {
+                remDistKm = d.remainingDistanceKm
+                remDistText = d.remainingDistanceText
+            }
+            if (arrivalMinutes == null && d.arrivalMinutesOfDay != null) {
+                arrivalMinutes = d.arrivalMinutesOfDay
+                arrivalTimeText = d.arrivalTimeText
+            }
+            if (durationMinutes == null && d.remainingDurationMinutes != null) {
+                durationMinutes = d.remainingDurationMinutes
+            }
+        }
+        return ParsedEtaDetails(
+            remainingDistanceText = remDistText,
+            remainingDistanceKm = remDistKm,
+            arrivalTimeText = arrivalTimeText,
+            arrivalMinutesOfDay = arrivalMinutes,
+            remainingDurationMinutes = durationMinutes,
+        )
+    }
 
     private fun parseEtaDetails(etaLine: String): ParsedEtaDetails {
         if (etaLine.isBlank()) return ParsedEtaDetails()
@@ -248,21 +279,19 @@ object XmaxNavParser {
         return null
     }
 
-    private fun pickEta(
+    private fun collectEtaCandidates(
         subText: String,
         infoText: String,
         text: String,
         bigText: String,
         remoteCleaned: List<String>,
-    ): String {
-        if (subText.isNotBlank() && looksLikeEta(subText)) return compactEta(subText)
-        if (infoText.isNotBlank() && looksLikeEta(infoText)) return compactEta(infoText)
-        val remoteEta = remoteCleaned.firstOrNull { looksLikeEta(it) }
-        if (remoteEta != null) return compactEta(remoteEta)
-        if (bigText.isNotBlank() && looksLikeEta(bigText) && !hasManeuverKeyword(bigText)) return compactEta(bigText)
-        if (text.isNotBlank() && looksLikeEta(text) && !hasManeuverKeyword(text)) return compactEta(text)
-        return ""
-    }
+    ): List<String> = buildList {
+        if (subText.isNotBlank() && looksLikeEta(subText)) add(compactEta(subText))
+        if (infoText.isNotBlank() && looksLikeEta(infoText)) add(compactEta(infoText))
+        remoteCleaned.filter { looksLikeEta(it) && !hasManeuverKeyword(it) }.forEach { add(compactEta(it)) }
+        if (bigText.isNotBlank() && looksLikeEta(bigText) && !hasManeuverKeyword(bigText)) add(compactEta(bigText))
+        if (text.isNotBlank() && looksLikeEta(text) && !hasManeuverKeyword(text)) add(compactEta(text))
+    }.distinct()
 
     private fun looksLikeEta(line: String): Boolean = ETA_REGEX.containsMatchIn(line)
 

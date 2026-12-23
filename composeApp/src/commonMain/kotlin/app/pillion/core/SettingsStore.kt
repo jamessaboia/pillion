@@ -80,4 +80,20 @@ interface SettingsStore {
     fun shortcutNavApp(): app.pillion.core.xmax.XmaxShortcutNavApp =
         app.pillion.core.xmax.XmaxShortcutNavApp.GOOGLE_MAPS
     fun setShortcutNavApp(app: app.pillion.core.xmax.XmaxShortcutNavApp) {}
+
+    /** Whether the software-only Fuel Range Assistant is enabled on Home & `svc=3`. */
+    fun fuelAssistantEnabled(): Boolean = true
+    fun setFuelAssistantEnabled(enabled: Boolean) {}
+
+    /** Estimated full-tank range for the Yamaha XMAX 300 (`280`, `300`, `330`, or `360` km). */
+    fun fuelTankRangeKm(): Int = app.pillion.core.xmax.XmaxFuelAssistant.DEFAULT_TANK_RANGE_KM
+    fun setFuelTankRangeKm(rangeKm: Int) {}
+
+    /** Accumulated ridden distance in meters since the last "Full tank" reset. */
+    fun fuelRiddenMeters(): Long = 0L
+    fun setFuelRiddenMeters(meters: Long) {}
+
+    /** Wall-clock epoch ms of the last "Full tank" reset (`0L` = not calibrated yet). */
+    fun fuelLastResetAtMs(): Long = 0L
+    fun setFuelLastResetAtMs(timestampMs: Long) {}
 }
