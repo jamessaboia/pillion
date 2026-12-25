@@ -74,12 +74,15 @@ interface Strings {
     val tftShortcutHomeNotSetTitle: String
     val tftShortcutWorkNotSetTitle: String
     val tftShortcutNotSetSubtitle: String
+    val tftShortcutDeviceLockedTitle: String
+    val tftShortcutDeviceLockedSubtitle: String
     val tftRouteStoppedTitle: String
     val tftRouteStoppedSubtitle: String
     val roadBarGoingHome: String
     val roadBarGoingWork: String
     val roadBarHomeNotSet: String
     val roadBarWorkNotSet: String
+    val roadBarDeviceLocked: String
     val roadBarRouteStopped: String
     val roadBarPeekAhead: String
     val roadBarLiveMapOff: String
@@ -345,6 +348,7 @@ interface Strings {
     val settingsShortcutsUseCurrentLocCd: String
     val settingsShortcutsSearching: String
     val settingsShortcutsSavedHint: String
+    val settingsShortcutsLockedNote: String
     val settingsTouringSection: String
     val settingsAutoStopTitle: String
     val settingsAutoStopSub: String
@@ -455,12 +459,15 @@ object StringsEn : Strings {
     override val tftShortcutHomeNotSetTitle = "HOME NOT SET"
     override val tftShortcutWorkNotSetTitle = "WORK NOT SET"
     override val tftShortcutNotSetSubtitle = "Save address in Settings"
+    override val tftShortcutDeviceLockedTitle = "PHONE LOCKED"
+    override val tftShortcutDeviceLockedSubtitle = "Unlock to start route"
     override val tftRouteStoppedTitle = "ROUTE STOPPED"
     override val tftRouteStoppedSubtitle = "Back to menu"
     override val roadBarGoingHome = "> Going Home"
     override val roadBarGoingWork = "> Going to Work"
     override val roadBarHomeNotSet = "! Home address not set"
     override val roadBarWorkNotSet = "! Work address not set"
+    override val roadBarDeviceLocked = "! Phone locked · Unlock to start route"
     override val roadBarRouteStopped = "Route stopped"
     override val roadBarPeekAhead = "-- Route overview"
     override val roadBarLiveMapOff = "! Enable Live Map in app"
@@ -717,6 +724,7 @@ object StringsEn : Strings {
     override val settingsShortcutsUseCurrentLocCd = "Use current location"
     override val settingsShortcutsSearching = "Searching addresses…"
     override val settingsShortcutsSavedHint = "Saved automatically — ready to use on the bike right away."
+    override val settingsShortcutsLockedNote = "For security, Google Maps and Waze require the phone to be unlocked when starting Home or Work routes — once started, you can lock and pocket your phone."
     override val settingsTouringSection = "Touring & Autonomy"
     override val settingsAutoStopTitle = "Auto-stop after parking"
     override val settingsAutoStopSub = "Stops the Cockpit automatically if the XMAX 300 stays off, saving phone battery."
@@ -820,12 +828,15 @@ object StringsPtBr : Strings {
     override val tftShortcutHomeNotSetTitle = "CASA NÃO SALVA"
     override val tftShortcutWorkNotSetTitle = "TRABALHO NÃO SALVO"
     override val tftShortcutNotSetSubtitle = "Salve o endereço em Ajustes"
+    override val tftShortcutDeviceLockedTitle = "CELULAR BLOQUEADO"
+    override val tftShortcutDeviceLockedSubtitle = "Desbloqueie p/ iniciar rota"
     override val tftRouteStoppedTitle = "ROTA ENCERRADA"
     override val tftRouteStoppedSubtitle = "Voltando ao menu"
     override val roadBarGoingHome = "> Indo para Casa"
     override val roadBarGoingWork = "> Indo ao Trabalho"
     override val roadBarHomeNotSet = "! Casa nao configurada"
     override val roadBarWorkNotSet = "! Trabalho nao configurado"
+    override val roadBarDeviceLocked = "! Celular bloqueado · Desbloqueie p/ rota"
     override val roadBarRouteStopped = "Rota encerrada"
     override val roadBarPeekAhead = "-- Espiando rota"
     override val roadBarLiveMapOff = "! Ative Mapa Real no app"
@@ -1082,6 +1093,7 @@ object StringsPtBr : Strings {
     override val settingsShortcutsUseCurrentLocCd = "Usar localização atual"
     override val settingsShortcutsSearching = "Buscando endereços…"
     override val settingsShortcutsSavedHint = "Salvo automaticamente — já fica pronto para usar na moto."
+    override val settingsShortcutsLockedNote = "Por segurança do Google Maps e Waze, os atalhos Casa e Trabalho exigem o celular desbloqueado ao iniciar a rota — depois você pode trancar e guardar no bolso."
     override val settingsTouringSection = "Viagem e Autonomia"
     override val settingsAutoStopTitle = "Desligar sozinho após estacionar"
     override val settingsAutoStopSub = "Encerra o Cockpit automaticamente se a XMAX 300 ficar desligada, economizando a bateria do celular."

@@ -1,5 +1,6 @@
 package app.pillion.android
 
+import android.app.KeyguardManager
 import android.content.Context
 import app.pillion.core.Logger
 import app.pillion.core.SettingsStore
@@ -38,6 +39,7 @@ class AndroidXmaxActionExecutor(
     private val onNavigateLiveMap: ((component: String, uri: String) -> Boolean)? = null,
     private val onStopActiveRoute: ((targetPackage: String?) -> Boolean)? = null,
     private val onZoomOutLiveMap: (() -> Boolean)? = null,
+    private val isDeviceLocked: () -> Boolean = { defaultIsDeviceLocked(context) },
 ) : XmaxActionExecutor {
 
     private val appContext = context.applicationContext
@@ -126,6 +128,18 @@ class AndroidXmaxActionExecutor(
                 subtitle = preferredApp.displayName,
                 roadBarFlash = goingRoadBar,
             )
+
+        // Both Google Maps and Waze intentionally decline external turn-by-turn deep links while
+        // the device is securely locked (KeyguardManager.isDeviceLocked == true). Surface a clear
+        // warning on the TFT instead of landing silently on an idle map.
+        if (isDeviceLocked()) {
+            Logger.d("xmax-dash: shortcut ${destination.name} blocked while deviceLocked=true")
+            return XmaxShortcutOutcome.Warning(
+                title = strings.tftShortcutDeviceLockedTitle,
+                subtitle = strings.tftShortcutDeviceLockedSubtitle,
+                roadBarFlash = strings.roadBarDeviceLocked,
+            )
+        }
 
         val ok = runCatching { launcher(component, uri) }.getOrElse { err ->
             Logger.e("xmax-dash: shortcut navigate failed for $component", err)
@@ -226,5 +240,12 @@ class AndroidXmaxActionExecutor(
                 subtitle = strings.tftLiveMapOffSubtitle,
             )
         }
+    }
+
+    private companion object {
+        fun defaultIsDeviceLocked(context: Context): Boolean = runCatching {
+            val km = context.applicationContext.getSystemService(KeyguardManager::class.java)
+            km?.isDeviceLocked == true
+        }.getOrDefault(false)
     }
 }

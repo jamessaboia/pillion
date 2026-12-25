@@ -269,6 +269,11 @@ internal fun SettingsScreen(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
+                Text(
+                    strings.settingsShortcutsLockedNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
